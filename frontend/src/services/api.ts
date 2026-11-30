@@ -371,6 +371,14 @@ export const api = {
   // ---------- Bolirana ----------
   getBoliranas: () => request("/boliranas/"),
 
+  getConfiguracionAnteriorBolirana: (boliranaId: number) =>
+    request(
+      `/boliranas/${idPositivo(
+        boliranaId,
+        "Bolirana"
+      )}/configuracion-anterior`
+    ),
+
   createBolirana: (nombre: string, usuarioId: number) =>
     request("/boliranas/", {
       method: "POST",

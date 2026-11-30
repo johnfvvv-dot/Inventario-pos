@@ -1,6 +1,9 @@
-# Guía de Ejecución Local - Inventario POS
+# Guía de Ejecución Local - La Lechuza · Inventario POS
 
-**Versión:** 1.6.3 · **Última actualización:** 23/11/2026
+**Versión:** 1.6.5 · **Última actualización:** 26/11/2026
+
+**La Lechuza** es el nombre comercial del despliegue. El producto se llama
+**Inventario POS** y el nombre visible se configura desde **Personalización**.
 
 ## Requisitos Previos para tu PC
 
@@ -25,6 +28,10 @@ Si no viene incluido con Python:
 - Debian/Ubuntu: `sudo apt-get install python3-venv`
 - Windows: Viene incluido con Python
 - macOS: `python3 -m venv venv`
+
+> Los scripts del repositorio usan `venv` (raíz) y `backend/venv`. Si prefieres
+> `.venv`, crea uno solo y ajusta la activación en tus comandos; no mezcles
+> entornos ni instales dependencias en el Python global.
 
 ---
 
@@ -76,7 +83,7 @@ npm start
 - **Backend API**: http://localhost:8000
 - **Documentación API (Swagger)**: http://localhost:8000/docs
 - **Frontend**: http://localhost:3000
-- **Login**: Usa cualquier correo y "admin123" como contraseña (o regístrate nuevo)
+- **Login**: usuario `Admin` y clave inicial `1234` (cámbiala al empezar a operar)
 
 ---
 
@@ -105,30 +112,37 @@ scripts\start.bat
 
 ```
 inventario-pos/
-├── backend/              # Servidor FastAPI
+├── backend/                  # Servidor FastAPI
 │   ├── app/
-│   │   ├── main.py       # Punto de entrada
-│   │   ├── routes/       # Endpoints API
-│   │   ├── models.py     # Modelos SQLAlchemy
-│   │   ├── schemas.py    # Validaciones Pydantic
-│   │   └── database.py   # Conexión BD
-│   └── requirements.txt  # Dependencias Python
-├── frontend/             # Aplicación React
+│   │   ├── main.py           # Punto de entrada, CORS, migraciones
+│   │   ├── routes/           # usuarios, mesas, inventario, pedidos,
+│   │   │                     # cuentas, caja, categorías, boliranas,
+│   │   │                     # configuración
+│   │   ├── models.py         # Modelos SQLAlchemy
+│   │   ├── schemas.py        # Validaciones Pydantic
+│   │   └── database.py       # Conexión BD
+│   ├── tests/                # 31 pruebas de integración
+│   └── requirements.txt      # Dependencias Python
+├── frontend/                 # Aplicación React
 │   ├── src/
-│   │   ├── components/   # Componentes UI
-│   │   ├── pages/        # Pantallas
-│   │   ├── services/     # Conexión API
-│   │   ├── App.tsx       # Enrutamiento
-│   │   └── App.css       # Estilos
-│   ├── package.json      # Dependencias Node
-│   └── tsconfig.json     # Configuración TypeScript
-├── scripts/              # Scripts de ayuda
-│   ├── install.sh        # Instalación Linux/Mac/WSL
-│   ├── start.sh          # Ejecución Linux/Mac/WSL
-│   └── start.bat         # Ejecución Windows
-├── .gitignore            # Archivos a excluir del versionado
-├── README.md             # Documentación general
-└── EXECUTION_GUIDE.md    # Esta guía
+│   │   ├── components/       # Cuenta, cobro, tickets, Bolirana, alias...
+│   │   ├── pages/            # Login, Inventario, Mesas, Pedidos, Bolirana,
+│   │   │                     # Caja, Reportes, Historial, Personalización,
+│   │   │                     # Usuarios
+│   │   ├── services/         # Conexión API
+│   │   ├── App.tsx           # Enrutamiento
+│   │   └── App.css           # Estilos e identidad visual La Lechuza
+│   ├── package.json          # Dependencias Node
+│   └── tsconfig.json         # Configuración TypeScript
+├── scripts/                  # Instalación, ejecución y empaquetado
+│   ├── install.sh / start.sh # Linux/Mac/WSL
+│   ├── start.bat             # Windows
+│   ├── build_pages.ps1       # Compila y publica Cloudflare Pages
+│   ├── build_hybrid_exe.bat  # Genera InventarioPOS.exe con Neon
+│   └── build_apk.bat         # Genera el APK Android
+├── .gitignore                # Archivos a excluir del versionado
+├── README.md                 # Documentación general
+└── EXECUTION_GUIDE.md        # Esta guía
 ```
 
 ---
@@ -136,8 +150,8 @@ inventario-pos/
 ## Configuración de Base de Datos
 
 ### SQLite (Local - Recomendado para inicio)
-- **Archivo**: `backend/inventario.db` (se crea automáticamente)
-- **URL por defecto**: `sqlite:///./inventario.db`
+- **Archivo**: `backend/data/inventario.db` (se crea automáticamente)
+- **URL por defecto**: `sqlite:///./data/inventario.db`
 - **Ventajas**: No requiere servidor, archivo único, compatible con Python
 - **Desventajas**: Menor concurrencia, no ideal para múltiples usuarios simultáneos
 
@@ -282,16 +296,68 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ---
 
+## Pruebas y verificación antes de publicar
+
+### Backend
+
+```bash
+cd backend
+python -m unittest discover -s tests -v
+```
+
+En Windows, con el entorno del repositorio:
+
+```cmd
+backend\venv\Scripts\python.exe -m unittest discover -s backend\tests -v
+```
+
+La suite cubre 31 pruebas de integración (Bolirana, cuentas divididas y
+clientes individuales). Usa una SQLite temporal; no toca la base real.
+
+### Frontend
+
+```bash
+cd frontend
+npx tsc --noEmit
+npm run build
+```
+
+### Checklist funcional
+
+1. **Login y roles:** entrar como `Admin` y como Bartender; verificar la
+   redirección y que el Bartender no vea Reportes, Historial, Personalización ni
+   Usuarios.
+2. **Interruptor de Bolirana:** en **Personalización**, activar y desactivar
+   `modulo_bolirana`; el ítem **Bolirana** debe aparecer/desaparecer sin
+   recargar. Confirmar que solo el Administrador crea/elimina boliranas y que el
+   Bartender puede operar partidas cuando está activo.
+3. **Bolirana:** crear una máquina, iniciar una partida con mesas, barras,
+   clientes individuales y alias; probar equipos cruzados, cargar bebidas,
+   comprobar la píldora `Bolirana X` con candado y el aviso en el modal de
+   Cuenta, verificar que no se inicia otra ronda hasta liquidar, y liquidar para
+   revisar la división equitativa y que cada cargo quede en la Cuenta de Cliente
+   del perdedor, no en la Cuenta General. Al abrir una nueva partida, comprobar
+   que aparece **Reutilizar configuración anterior** con la vista previa por
+   equipos; quitar un jugador con `[X]`, agregar otro y cambiar un equipo, y
+   confirmar que mesas, alias, divisiones e historial siguen intactos.
+4. **Caja y pagos mixtos:** abrir turno, cobrar una venta **Para llevar** con
+   pago simple y con pago mixto, cobrar una mesa/barra, revisar el badge
+   `mixto` con tooltip en Historial y el desglose `Mixto: ...` en los tickets,
+   y cerrar el turno.
+5. **Cliente individual:** crearlo desde Mesas, agregar pedidos, cobrar y
+   confirmar que la tarjeta se archiva, el modal se cierra y los pedidos
+   cobrados quedan en un único ticket.
+
 ## Backup y Recuperación
 
 ### Backup de la base de datos SQLite
 ```bash
-# El archivo es inventario.db en la carpeta backend/
-cp backend/inventario.db ~/backup/inventario_fecha.db
+# El archivo es data/inventario.db dentro de backend/
+cp backend/data/inventario.db ~/backup/inventario_fecha.db
 ```
 
 ### Recuperar después
- simplemente copiar el archivo de regreso a `backend/inventario.db` y reiniciar la aplicación.
+ simplemente copiar el archivo de regreso a `backend/data/inventario.db` y reiniciar la aplicación.
 
 ---
 
@@ -305,7 +371,7 @@ lateral repite el acento pastel del módulo activo:
 | Inventario | `emerald-500` | Productos, categorías y stock |
 | Mesas | `cyan-500` | Mesas, barras y clientes individuales |
 | Pedidos | `blue-500` | Carrito, Para llevar y cobro |
-| Bolirana | `orange-500` | Partidas, equipos, bebidas y cargos |
+| Bolirana (activable) | `orange-500` | Partidas, equipos, bebidas y cargos |
 | Reportes | `indigo-500` | KPIs, gráficos y CSV |
 | Corte de caja | `amber-500` | Turnos, tickets y cierre |
 | Historial | `violet-500` | Ventas y exportación |
@@ -315,14 +381,49 @@ lateral repite el acento pastel del módulo activo:
 Flujos que conviene probar después de instalar:
 
 1. **Mesa/barra:** crear, ocupar, pedido, cuenta, dividir, transferir y cobrar.
-2. **Para llevar:** elegir el destino, agregar productos, cobrar con pago simple
-   o mixto y verificar que no se ocupa ninguna mesa.
-3. **Cliente individual:** crearlo en Mesas, agregar pedidos, cobrar y confirmar
-   que la tarjeta se archiva sin perder historial ni ticket.
-4. **Bolirana:** activar el módulo en Personalización, crear una bolirana,
-   iniciar una partida con cuentas de origen, cargar bebidas, finalizar con
-   perdedores y comprobar el cargo agrupado en Cuenta y Tickets.
-5. **Caja:** abrir turno, cobrar, revisar tickets consolidados y cerrar el turno.
+2. **Para llevar:** elegir el destino, agregar productos, asignar un alias con
+   **Crear alias** (por defecto **Mostrador**), cobrar con pago simple o mixto y
+   verificar que no se ocupa ninguna mesa.
+3. **Cliente individual:** crearlo en el panel punteado de Mesas, agregar
+   pedidos, cobrar y confirmar que la tarjeta se archiva, el modal se cierra y
+   los pedidos quedan en un único ticket sin perder historial.
+4. **Bolirana:** activar el módulo en Personalización, crear una bolirana (solo
+   Admin), iniciar una partida con cuentas de origen y equipos cruzados, cargar
+   bebidas, comprobar el bloqueo de la cuenta y de una nueva ronda, finalizar
+   con los perdedores y revisar la división equitativa, el cargo en la Cuenta de
+   Cliente (con su propio ticket) y el formato compacto con detalle desplegable
+   en Historial. Para la siguiente ronda, reutilizar la configuración anterior,
+   ajustar participantes/equipos y verificar que los datos reales no cambiaron.
+5. **Caja:** abrir turno, cobrar (incluido pago mixto), revisar el badge
+   `mixto` en Historial, los tickets consolidados y cerrar el turno.
+
+### Reutilización de la partida anterior (1.6.5)
+
+`GET /api/boliranas/{bolirana_id}/configuracion-anterior` devuelve la última
+partida **finalizada** de la máquina (modalidad, equipos y participantes con
+`disponible`/`motivo`). El modal de inicio ofrece **Reutilizar configuración
+anterior** o **Nueva configuración**; al reutilizar solo carga las cuentas que
+siguen ocupadas y libres de otra partida activa. Los ajustes (`[X]`, alta de
+jugadores y cambio de equipo) afectan únicamente a la selección de la nueva
+partida: no borran alias, mesas, divisiones, consumos, cuentas ni historial. No
+requiere tabla ni migración nueva porque la memoria se deriva de
+`PartidaBolirana`.
+
+### Cargos de Bolirana en Cuentas de Cliente (1.6.4)
+
+Al liquidar una partida, el consumo del perdedor se agrega a una **Cuenta de
+Cliente** (`Division` + `Participante`) de la mesa, barra o cliente individual
+de origen. Si no existe una división, se crea automáticamente con la misma
+estructura de **Dividir Cuenta**; si el alias ya existe y está impago, se
+reutiliza, y si ya pagó, se abre una división nueva. El cargo nunca se suma a
+la Cuenta General.
+
+En la base, los cargos sin producto viven en `participante_cargos`
+(`ParticipanteCargo`). Al cobrar la cuenta, los productos generan un pedido con
+`PedidoItem` y cada cargo genera un pedido cerrado `es_pago_division=1` con su
+concepto, detalle y metadatos de Bolirana. En Cuenta, Pedidos, Tickets e
+Historial el cargo se distingue con `es_cargo` y no muestra `1 ×` ni controles
+de edición.
 
 ## Reglas de protección
 
@@ -334,13 +435,14 @@ Flujos que conviene probar después de instalar:
   individual; no se permiten jugadores libres.
 - Una cuenta en partida activa no se cobra, divide, transfiere ni libera, y el
   turno no cierra con partidas activas o cargos pendientes.
-- Antes de publicar: 27 pruebas de backend, `npx tsc --noEmit` y build de
+- Antes de publicar: 31 pruebas de backend, `npx tsc --noEmit` y build de
   producción sin errores.
 
 ---
 
 ## Características del Sistema
 
+✅ **La Lechuza**: identidad visual configurable (nombre y logo) con 9 módulos
 ✅ **Multi-usuario**: Roles `admin` y `bartender` con permisos por usuario
 ✅ **Inventario**: Registro de entrada y salida automática
 ✅ **Gestión de mesas**: Asignar pedidos, consumo por mesa, dividir cuentas
@@ -348,7 +450,7 @@ Flujos que conviene probar después de instalar:
 ✅ **Clientes individuales**: Cuenta propia y archivo automático al saldar
 ✅ **Bolirana**: Partidas, equipos, bebidas y cargos por cuenta
 ✅ **Reportes**: Ventas e inventario con KPIs
-✅ **Tickets consolidados**: Un comprobante por cuenta cobrada
+✅ **Tickets consolidados**: Un comprobante por Cuenta General o Cuenta de Cliente
 ✅ **Responsive**: Funciona en PC, tablet y smartphone
 ✅ **Local-first**: Sin costos de servidor iniciales
 ✅ **Escalable**: Migración a PostgreSQL y hosting en la nube

@@ -944,6 +944,7 @@ def tickets_turno(
         .options(
             joinedload(Participante.division).joinedload(Division.mesa),
             selectinload(Participante.items).joinedload(ParticipanteItem.producto),
+            selectinload(Participante.cargos),
         )
         .filter(
             Participante.pagado == 1,
@@ -991,6 +992,17 @@ def tickets_turno(
             )
             for item in sorted(participante.items, key=lambda i: i.id)
         ]
+        items.extend(
+            TicketItemOut(
+                nombre=cargo.concepto,
+                cantidad=1,
+                precio_unitario=cargo.monto,
+                subtotal=cargo.monto,
+                detalle=cargo.detalle,
+                es_cargo=True,
+            )
+            for cargo in sorted(participante.cargos, key=lambda c: c.id)
+        )
         if not items:
             continue
         tickets.append(

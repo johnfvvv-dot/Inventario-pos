@@ -15,12 +15,14 @@ import CobroModal from "./CobroModal";
 import Icon from "./Icon";
 
 interface LineaItem {
-  producto_id: number;
+  producto_id?: number | null;
   producto_nombre: string;
   cantidad: number;
   subtotal: number;
   participante_item_id?: number | null;
   pedido_id?: number | null;
+  /** Identificador de un cargo sin producto (Bolirana). */
+  participante_cargo_id?: number | null;
   /** Sub-línea de los cargos de Bolirana (bebidas y fracción). */
   detalle?: string | null;
   /** True cuando la línea es un cargo de Bolirana y no un producto. */
@@ -495,7 +497,7 @@ export default function CuentaModal({
                         )}
                       </h4>
                       <span className="muted small">
-                        {cliente.items.length} producto(s) ·{" "}
+                        {cliente.items.length} línea(s) ·{" "}
                         {formatearPrecio(cliente.subtotal)}
                       </span>
                     </div>
@@ -533,18 +535,32 @@ export default function CuentaModal({
 
                   {cliente.items.length === 0 ? (
                     <p className="muted small">
-                      Sin productos en esta cuenta de cliente.
+                      Sin productos ni cargos en esta cuenta de cliente.
                     </p>
                   ) : (
                     cliente.items.map((item, indice) => (
                       <div
-                        className="cuenta-linea"
+                        className={
+                          item.es_cargo
+                            ? "cuenta-linea cuenta-linea--cargo"
+                            : "cuenta-linea"
+                        }
                         key={`cliente-${cliente.id}-${
-                          item.producto_id ?? indice
+                          item.participante_item_id ??
+                          item.participante_cargo_id ??
+                          item.producto_id ??
+                          indice
                         }-${indice}`}
                       >
-                        <span>
-                          {item.cantidad} × {item.producto_nombre}
+                        <span className="cuenta-linea-texto">
+                          {item.es_cargo
+                            ? item.producto_nombre
+                            : `${item.cantidad} × ${item.producto_nombre}`}
+                          {item.detalle && (
+                            <small className="cuenta-linea-detalle">
+                              {item.detalle}
+                            </small>
+                          )}
                         </span>
                         <strong>{formatearPrecio(item.subtotal)}</strong>
                       </div>

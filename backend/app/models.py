@@ -237,6 +237,11 @@ class Participante(Base):
     items = relationship(
         "ParticipanteItem", back_populates="participante", cascade="all, delete-orphan"
     )
+    cargos = relationship(
+        "ParticipanteCargo",
+        back_populates="participante",
+        cascade="all, delete-orphan",
+    )
 
 
 class ParticipanteItem(Base):
@@ -259,6 +264,44 @@ class ParticipanteItem(Base):
 
     participante = relationship("Participante", back_populates="items")
     producto = relationship("Producto")
+
+
+class ParticipanteCargo(Base):
+    """Cargo sin producto dentro de la cuenta de un cliente.
+
+    Los consumos compartidos de Bolirana se transfieren al perdedor sin volver
+    a descontar stock: la bebida ya quedó registrada en la ronda. El cargo vive
+    en la ``Division`` + ``Participante`` del cliente y nunca en la Cuenta
+    General, para que ambos consumos se puedan distinguir y cobrar por separado.
+    """
+
+    __tablename__ = "participante_cargos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    participante_id = Column(
+        Integer, ForeignKey("participantes.id"), nullable=False, index=True
+    )
+    concepto = Column(String(140), nullable=False)
+    detalle = Column(String(400), nullable=True)
+    monto = Column(Float, nullable=False, default=0.0)
+    # Metadatos de la partida para tickets, historial y agrupación.
+    bolirana_numero = Column(Integer, nullable=True)
+    bolirana_equipo = Column(String(60), nullable=True)
+    bolirana_fraccion_num = Column(Integer, nullable=True)
+    bolirana_fraccion_den = Column(Integer, nullable=True)
+    bolirana_bebidas = Column(String(400), nullable=True)
+    bolirana_partida_id = Column(
+        Integer, ForeignKey("partidas_bolirana.id"), nullable=True, index=True
+    )
+    # Participante de Bolirana que originó el cargo. Se usa para marcarlo
+    # como pagado cuando se cobra la cuenta del cliente.
+    participante_bolirana_id = Column(Integer, nullable=True, index=True)
+    # Pedido financiero creado al cobrar esta cuenta (trazabilidad en caja).
+    pedido_id = Column(Integer, nullable=True, index=True)
+    fecha = Column(DateTime, default=ahora_local)
+
+    participante = relationship("Participante", back_populates="cargos")
+    partida_bolirana = relationship("PartidaBolirana")
 
 
 class TurnoCaja(Base):
@@ -368,6 +411,8 @@ class ParticipanteBolirana(Base):
         if self.origen_tipo == "mesa" and self.origen_mesa:
             return f"Mesa {self.origen_mesa.numero}"
         if self.origen_tipo == "individual":
+            if self.origen_mesa and self.origen_mesa.nombre:
+                return f"Individual — {self.origen_mesa.nombre}"
             return "Individual"
         if self.origen_tipo == "barra" and self.origen_barra_numero:
             return f"Barra {self.origen_barra_numero}"

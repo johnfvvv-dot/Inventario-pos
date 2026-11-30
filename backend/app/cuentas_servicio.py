@@ -16,6 +16,8 @@ from app.models import (
     Division,
     Mesa,
     Participante,
+    ParticipanteBolirana,
+    ParticipanteCargo,
     ParticipanteItem,
     Pedido,
     PedidoItem,
@@ -56,17 +58,25 @@ def bloquear_cuenta(db: Session, mesa: Mesa) -> None:
 
 
 def recalcular_participante(db: Session, participante: Participante) -> float:
-    """Recalcula el subtotal de un alias desde sus líneas."""
+    """Recalcula el subtotal de un alias desde sus productos y cargos."""
     # La sesión usa autoflush=False: hay que volcar las líneas pendientes
     # (nuevas, editadas o eliminadas) antes de sumar.
     db.flush()
-    subtotal = (
+    subtotal_productos = (
         db.query(func.coalesce(func.sum(ParticipanteItem.subtotal), 0.0))
         .filter(ParticipanteItem.participante_id == participante.id)
         .scalar()
         or 0.0
     )
-    participante.subtotal = round(float(subtotal), 2)
+    subtotal_cargos = (
+        db.query(func.coalesce(func.sum(ParticipanteCargo.monto), 0.0))
+        .filter(ParticipanteCargo.participante_id == participante.id)
+        .scalar()
+        or 0.0
+    )
+    participante.subtotal = round(
+        float(subtotal_productos) + float(subtotal_cargos), 2
+    )
     db.flush()
     return participante.subtotal
 
@@ -172,8 +182,14 @@ def alias_existente_en_cuenta(
     mesas: Sequence[Mesa],
     alias: str,
     excluir_participante_id: Optional[int] = None,
+    solo_impagos: bool = False,
 ) -> Optional[Participante]:
-    """Busca un alias activo dentro de las divisiones pendientes de la cuenta."""
+    """Busca un alias activo dentro de las divisiones pendientes de la cuenta.
+
+    ``solo_impagos`` permite reutilizar únicamente cuentas que todavía se
+    pueden cobrar (por ejemplo, para sumar un cargo de Bolirana). Sin ese
+    filtro se conserva el comportamiento de las validaciones de duplicados.
+    """
     ids = [m.id for m in mesas]
     if not ids:
         return None
@@ -186,6 +202,8 @@ def alias_existente_en_cuenta(
             func.lower(Participante.alias) == alias.strip().lower(),
         )
     )
+    if solo_impagos:
+        query = query.filter(Participante.pagado == 0)
     if excluir_participante_id is not None:
         query = query.filter(Participante.id != excluir_participante_id)
     return query.first()
@@ -198,11 +216,13 @@ def registrar_pago_participante(
     ahora,
     usuario_cierre_id: Optional[int] = None,
 ) -> None:
-    """Marca pagado un alias y crea el pedido financiero de su consumo.
+    """Marca pagado un alias y crea los pedidos financieros de su consumo.
 
-    El pedido ``es_pago_division=1`` es la única fuente para caja, ganancia,
-    historial y reportes. La generación de tickets lo excluye y mantiene el
-    ticket del alias desde ``ParticipanteItem``.
+    Los productos se materializan como ``PedidoItem``. Los cargos sin producto
+    (Bolirana) se guardan en un pedido cerrado propio con ``concepto`` y sus
+    metadatos, de modo que caja, historial y reportes los cuenten una sola vez.
+    La generación de tickets excluye estos pedidos y mantiene el ticket del
+    alias desde ``ParticipanteItem`` + ``ParticipanteCargo``.
     """
     if participante.pagado:
         return
@@ -211,6 +231,7 @@ def registrar_pago_participante(
 
     # Si ya existe un pedido de pago (por un reintento), no se duplica.
     if participante.pedido_pago_id:
+        _marcar_cargos_bolirana_pagados(db, participante)
         participante.pagado = 1
         participante.forma_pago = forma_pago
         participante.fecha_pago = participante.fecha_pago or ahora
@@ -233,12 +254,19 @@ def registrar_pago_participante(
         .order_by(ParticipanteItem.id)
         .all()
     )
+    cargos = (
+        db.query(ParticipanteCargo)
+        .filter(ParticipanteCargo.participante_id == participante.id)
+        .order_by(ParticipanteCargo.id)
+        .all()
+    )
+
     if items and division:
         pedido_pago = Pedido(
             mesa_id=division.mesa_id,
             usuario_id=division.usuario_id,
             estado="cerrado",
-            total=participante.subtotal,
+            total=round(sum(float(item.subtotal) for item in items), 2),
             forma_pago=forma_pago,
             fecha_cierre=ahora,
             fecha_ocupacion=(
@@ -265,9 +293,75 @@ def registrar_pago_participante(
             )
         participante.pedido_pago_id = pedido_pago.id
 
+    # Cada cargo de Bolirana se cierra como un pedido independiente: así el
+    # historial conserva su concepto y su detalle sin mezclarlo con productos.
+    for cargo in cargos:
+        if not division:
+            break
+        pedido_cargo = Pedido(
+            mesa_id=division.mesa_id,
+            usuario_id=division.usuario_id,
+            estado="cerrado",
+            total=round(float(cargo.monto or 0.0), 2),
+            forma_pago=forma_pago,
+            fecha_cierre=ahora,
+            fecha_ocupacion=(
+                division.fecha_ocupacion or division.fecha or ahora
+            ),
+            participante_id=participante.id,
+            es_pago_division=1,
+            usuario_cierre_id=usuario_cierre_id or division.usuario_id,
+            concepto=cargo.concepto,
+            concepto_detalle=cargo.detalle,
+            bolirana_numero=cargo.bolirana_numero,
+            bolirana_equipo=cargo.bolirana_equipo,
+            bolirana_fraccion_num=cargo.bolirana_fraccion_num,
+            bolirana_fraccion_den=cargo.bolirana_fraccion_den,
+            bolirana_bebidas=cargo.bolirana_bebidas,
+            bolirana_partida_id=cargo.bolirana_partida_id,
+        )
+        if mesa is not None:
+            pedido_cargo.guardar_origen(mesa)
+        db.add(pedido_cargo)
+        db.flush()
+        cargo.pedido_id = pedido_cargo.id
+        if not participante.pedido_pago_id:
+            participante.pedido_pago_id = pedido_cargo.id
+        _marcar_participante_bolirana_pagado(db, cargo, pedido_cargo.id)
+
     participante.pagado = 1
     participante.forma_pago = forma_pago
     participante.fecha_pago = ahora
+
+
+def _marcar_participante_bolirana_pagado(
+    db: Session, cargo: ParticipanteCargo, pedido_id: int
+) -> None:
+    """Sincroniza el estado del perdedor de Bolirana con el cobro del alias."""
+    if not cargo.participante_bolirana_id:
+        return
+    participante = (
+        db.query(ParticipanteBolirana)
+        .filter(ParticipanteBolirana.id == cargo.participante_bolirana_id)
+        .first()
+    )
+    if participante:
+        participante.estado_pago = "pagado"
+        participante.pedido_cobro_id = pedido_id
+
+
+def _marcar_cargos_bolirana_pagados(
+    db: Session, participante: Participante
+) -> None:
+    """Reaplica el estado pagado a los cargos de un cobro ya materializado."""
+    cargos = (
+        db.query(ParticipanteCargo)
+        .filter(ParticipanteCargo.participante_id == participante.id)
+        .all()
+    )
+    for cargo in cargos:
+        if cargo.pedido_id:
+            _marcar_participante_bolirana_pagado(db, cargo, cargo.pedido_id)
 
 
 def cerrar_division_si_corresponde(

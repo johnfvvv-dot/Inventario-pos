@@ -574,6 +574,38 @@ class BoliranaOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ParticipanteConfigAnteriorOut(BaseModel):
+    """Participante de la última partida finalizada, listo para reutilizar."""
+
+    tipo: str
+    mesa_id: Optional[int] = None
+    barra_numero: Optional[int] = None
+    alias: Optional[str] = None
+    origen_tipo: Optional[str] = None
+    origen_mesa_id: Optional[int] = None
+    origen_barra_numero: Optional[int] = None
+    equipo: Optional[str] = None
+    etiqueta: str
+    disponible: bool = True
+    motivo: Optional[str] = None
+
+
+class ConfiguracionPartidaAnteriorOut(BaseModel):
+    """Memoria de la última partida finalizada de una bolirana.
+
+    Se arma desde la partida anterior (no se guarda una copia aparte) para
+    reutilizar participantes, cuentas y equipos sin tocar mesas, alias,
+    divisiones ni historial.
+    """
+
+    disponible: bool = False
+    partida_id: Optional[int] = None
+    modalidad: Optional[str] = None
+    fecha_fin: Optional[datetime] = None
+    equipos: List[str] = []
+    participantes: List[ParticipanteConfigAnteriorOut] = []
+
+
 class PedidoBoliranaCreate(BaseModel):
     usuario_id: int = Field(..., gt=0)
     items: List[PedidoItemCreate]
@@ -625,8 +657,8 @@ class PagarCargoBoliranaIn(BaseModel):
 # ---------- Cuenta de la mesa ----------
 
 class LineaCuenta(BaseModel):
-    """Producto dentro de la cuenta, con el alias al que fue asignado."""
-    producto_id: int
+    """Producto o cargo dentro de la cuenta, con el alias al que fue asignado."""
+    producto_id: Optional[int] = None
     producto_nombre: str
     cantidad: int
     precio_unitario: float
@@ -636,6 +668,10 @@ class LineaCuenta(BaseModel):
     # Identificadores para editar la línea desde el panel de pedidos.
     participante_item_id: Optional[int] = None
     pedido_id: Optional[int] = None
+    # Los cargos sin producto (Bolirana) se muestran como una línea más.
+    participante_cargo_id: Optional[int] = None
+    detalle: Optional[str] = None
+    es_cargo: bool = False
 
 
 class ParticipanteResumen(BaseModel):
@@ -717,11 +753,15 @@ class AliasCreate(BaseModel):
 
 class ParticipanteItemOut(BaseModel):
     id: int
-    producto_id: int
+    producto_id: Optional[int] = None
     producto_nombre: str
     cantidad: int
     precio_unitario: float
     subtotal: float
+    # Los cargos sin producto (Bolirana) se muestran como una línea más.
+    participante_cargo_id: Optional[int] = None
+    detalle: Optional[str] = None
+    es_cargo: bool = False
 
 
 class ParticipanteOut(BaseModel):

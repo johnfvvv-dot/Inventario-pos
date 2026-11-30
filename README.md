@@ -1,17 +1,20 @@
-# Inventario POS
+# La Lechuza · Inventario POS
 
-Sistema web y de escritorio de inventario y punto de venta para pequeños
-negocios (bares, restaurantes y cafeterías). Integra inventario, mesas, barras,
-pedidos, cuentas, caja, reportes e historial en una sola aplicación.
+Sistema web y de escritorio de inventario y punto de venta **La Lechuza** para
+pequeños negocios (bares, restaurantes y cafeterías). Integra en una sola
+aplicación nueve módulos: Inventario, Mesas, Pedidos, Bolirana (activable),
+Reportes, Corte de caja, Historial, Personalización y Usuarios. El nombre
+comercial y el logo se configuran desde **Personalización**; el nombre oficial
+del producto sigue siendo **Inventario POS**.
 
-**Versión actual:** 1.6.3
+**Versión actual:** 1.6.5 · **Última actualización:** 26/11/2026
 
 - **Backend:** FastAPI (Python) + SQLAlchemy
 - **Frontend:** React 18 + TypeScript
 - **Base de datos:** Neon PostgreSQL (modo híbrido) / SQLite (respaldo local)
 - **Ejecución:** `.exe` local + Render Free como respaldo + Cloudflare Pages
 
-## Modo híbrido (v1.6.3)
+## Modo híbrido (v1.6.5)
 
 El negocio opera con un único `InventarioPOS.exe` en el PC del mostrador y el
 frontend siempre publicado en Cloudflare Pages:
@@ -25,7 +28,7 @@ frontend siempre publicado en Cloudflare Pages:
 - Mientras la ventana del `.exe` esté abierta, el backend local sigue activo.
   No se instala como servicio de Windows: si se cierra la consola, el backend
   se detiene y el frontend pasa a Render.
-- El login solo muestra **`Inventario POS v1.6.3`**. No hay botón de conexión ni
+- El login solo muestra **`Inventario POS v1.6.5`**. No hay botón de conexión ni
   textos sobre el servidor activo; la detección es transparente.
 
 ### Lógica de detección
@@ -80,19 +83,20 @@ Opciones reales para el celular en la misma WiFi:
 Para habilitar la opción 1, permite el puerto **8000** en el firewall de
 Windows para redes privadas. La consola del `.exe` muestra la IP LAN activa.
 
-## Funcionalidades (v1.6.3)
+## Funcionalidades (v1.6.5)
 
 ### Módulos
 
-La interfaz usa tarjetas blancas con una pestaña superior de color por módulo.
-El menú lateral repite el mismo acento pastel en el ítem activo:
+**La Lechuza** organiza la operación en nueve módulos. La interfaz usa tarjetas
+blancas con una pestaña superior de color por módulo y el menú lateral repite
+el mismo acento pastel en el ítem activo:
 
 | Módulo | Color | Uso |
 |---|---|---|
 | Inventario | `emerald-500` | Productos, categorías y stock |
 | Mesas | `cyan-500` | Mesas, barras y clientes individuales |
 | Pedidos | `blue-500` | Carrito, Para llevar y cobro |
-| Bolirana | `orange-500` | Partidas, equipos y cargos |
+| Bolirana (activable) | `orange-500` | Partidas, equipos y cargos |
 | Reportes | `indigo-500` | KPIs y gráficos |
 | Corte de caja | `amber-500` | Turnos, tickets y cierre |
 | Historial | `violet-500` | Ventas y exportación CSV |
@@ -119,24 +123,44 @@ El menú lateral repite el mismo acento pastel en el ítem activo:
 - **Barras:** creación de **Barra N** con número y capacidad; se muestran como
   una tarjeta más del panel y cada plaza guarda su propia cuenta. En el
   selector de pedidos y en el historial aparecen como **"Barra N"**.
-- **Clientes individuales (v1.5.0):** se crean desde **Mesas → Crear cliente
-  individual** y reciben una tarjeta propia con cuenta, divisiones, pedidos,
-  transferencia y cobro total. El nombre es único. Al quedar saldados se archivan
-  y desaparecen de la operación diaria, pero conservan su origen histórico para
-  tickets e historial. También pueden participar en Bolirana.
+- **Clientes individuales (v1.5.0):** se crean desde el panel
+  **CREAR CLIENTE INDIVIDUAL** de Mesas, con borde superior punteado
+  (`border-dotted`); sus tarjetas se integran en la cuadrícula principal después
+  de las Barras. Tienen cuenta, divisiones, pedidos, transferencia y cobro
+  total, y el nombre es único. Al quedar saldados se archivan, la tarjeta
+  desaparece de la operación diaria y el modal de Cuenta se cierra
+  automáticamente; conservan su origen histórico y los pedidos de su Cuenta
+  General cobrados en el mismo cierre se consolidan en un único ticket. Los
+  cargos de Bolirana conservan el ticket de su Cuenta de Cliente. También
+  pueden participar en Bolirana.
 - **Para llevar (v1.5.0):** venta de mostrador sin ocupar mesa. Se elige
-  **Para llevar** como destino en Pedidos, se puede asignar un nombre opcional y
-  se cobra al instante con efectivo, tarjeta, transferencia o pago mixto. El
-  stock se descuenta una sola vez y el ticket/historial muestran **Mostrador**.
-- **Bolirana (v1.5.0–1.6.3):** módulo opcional que el Administrador activa en
-  Personalización. Permite partidas directas o por equipos entre mesas, barras
-  y clientes individuales; los aliases siempre se vinculan a una cuenta de
-  origen. Las bebidas descuentan stock, y al finalizar los perdedores reciben un
-  cargo en su cuenta con el número de máquina, equipo, fracción y bebidas. Los
-  cargos de una misma cuenta se agrupan en Cuenta y Tickets como
-  `Bolirana #1 · Fabio y Camilo (Equipo B)` / `2/3 de: ...`. No existen
-  jugadores libres y una cuenta en partida no se puede cobrar, dividir,
-  transferir ni liberar hasta liquidar.
+  **Para llevar** como destino en Pedidos, se puede asignar un alias con
+  **Crear alias** (por defecto **Mostrador**) y se cobra al instante con
+  efectivo, tarjeta, transferencia, pago simple o **pago mixto**. El stock se
+  descuenta una sola vez y el ticket/historial conservan el nombre del cliente
+  o **Mostrador**.
+- **Bolirana (v1.5.0–1.6.5):** módulo opcional que el Administrador activa en
+  Personalización. **Administrador y Bartender** pueden operar partidas; solo el
+  Administrador crea/elimina boliranas y cambia el interruptor. Permite partidas
+  directas o por equipos **cruzados** (integrantes de distintas mesas, barras,
+  individuales y alias) entre mesas, barras y clientes individuales; los aliases
+  siempre se vinculan a una cuenta de origen. Las bebidas descuentan stock, y al
+  finalizar los equipos perdedores se reparten el total de forma equitativa y
+  automática, con un cargo por integrante en su **Cuenta de Cliente** (máquina,
+  equipo, fracción y bebidas). Si el perdedor no tiene división, se crea
+  automáticamente con la estructura de **Dividir Cuenta**; el cargo nunca se
+  suma a la Cuenta General. Cada cargo se muestra como `Bolirana #1 · Fabio
+  (Equipo B)` / `½ de: ...` dentro de la cuenta del cliente y conserva su propio
+  ticket al cobrar. No existen jugadores libres; la tarjeta de una cuenta en
+  partida muestra la píldora `Bolirana X` con candado y el modal de Cuenta avisa
+  que no se puede cobrar, dividir, transferir ni liberar hasta liquidar. Tampoco
+  se inicia una nueva ronda hasta liquidar la actual. Desde la **v1.6.5** el
+  modal de inicio recuerda la última partida finalizada y ofrece
+  **Reutilizar configuración anterior** con vista previa por equipos y
+  `Jugador → Mesa/Barra/Individual`; se puede quitar a cualquiera con `[X]`,
+  agregar jugadores y cambiar de equipo sin borrar alias, mesas, divisiones,
+  consumos ni historial. Las cuentas liberadas o en otra partida activa se
+  muestran como no disponibles con el motivo.
 - **Pedidos:** carrito con control de stock, total automático, edición de
   pedidos abiertos y cobro con forma de pago. La lista de productos muestra
   **máximo 8 filas visibles con scroll**; cada producto tiene un campo numérico
@@ -195,15 +219,16 @@ El menú lateral repite el mismo acento pastel en el ítem activo:
   **Ayer** el día completo y **7/30 días** incluyen hoy. Su **TOTAL** es la suma
   de efectivo + tarjeta + transferencia de los pedidos cerrados en ese rango.
   El historial muestra el **día de la semana de apertura** de cada turno.
-- **Tickets internos (v1.6.3):** desde **Corte de caja** (turno abierto o
+- **Tickets internos (v1.6.4):** desde **Corte de caja** (turno abierto o
   cerrado) se abre una ventana emergente con un comprobante **por cuenta
-  cobrada**. Todos los pedidos de la misma mesa/barra/cliente individual se
-  consolidan en un solo ticket: productos agrupados, cargos de Bolirana
-  agrupados por partida, un único total y una única forma de pago (o el
-  desglose mixto). Incluye nombre del negocio, folio, mesa/barra, cliente,
-  fecha de ocupación, fecha de pago y líneas; los cargos no muestran `1 ×`.
-  No se guarda en el servidor y puede imprimirse/guardarse como PDF o
-  descargarse como imagen PNG.
+  cobrada**. La Cuenta General de una mesa/barra/cliente individual se
+  consolida en un ticket, y cada Cuenta de Cliente (división) genera el suyo
+  con sus productos y cargos de Bolirana. Dentro de cada cuenta los productos
+  se agrupan por nombre y precio y los cargos por partida; el ticket muestra un
+  único total y una única forma de pago (o el desglose mixto). Incluye nombre
+  del negocio, folio, mesa/barra, cliente, fecha de ocupación, fecha de pago y
+  líneas; los cargos no muestran `1 ×`. No se guarda en el servidor y puede
+  imprimirse/guardarse como PDF o descargarse como imagen PNG.
 - **Personalización (solo Administrador):** permite cambiar el nombre del
   negocio y agregar un logotipo cuadrado en la cabecera. El nombre oficial del
   sistema sigue siendo **Inventario POS**; los valores se guardan en la tabla
@@ -213,9 +238,15 @@ El menú lateral repite el mismo acento pastel en el ítem activo:
 - **Historial de ventas:** filtros por rango de fechas, mesa/barra, producto y
   forma de pago, con paginación y exportación CSV. Las etiquetas históricas
   conservan "Mesa N" o "Barra N" aunque la mesa/barra se elimine. Los cargos de
-  Bolirana usan el título compacto y el detalle de fracción/bebidas, sin el
-  prefijo `1 ×` en la tabla ni en el CSV. Se mantiene una fila por pedido/cargo
-  para que el cuadre de caja sea verificable.
+  Bolirana se muestran en formato compacto de dos líneas
+  (`Bolirana #1 | Fabio | Equipo B` / `½ Consumo: ...`), sin `(Partida)` ni
+  `(Equipo perdedor)`; el detalle original completo queda en el tooltip y en un
+  desplegable de la celda, y el CSV conserva el desglose completo sin el prefijo
+  `1 ×`. Cuando una venta combina métodos, la
+  columna de pago muestra un badge compacto `mixto` con tooltip que despliega
+  los métodos y montos; los tickets de Corte de caja imprimen ese desglose como
+  `Mixto: ...`. Se mantiene una fila por pedido/cargo para que el cuadre de caja
+  sea verificable.
 - **PWA instalable:** "Añadir a pantalla de inicio" en Android (manifest +
   service worker).
 
@@ -501,7 +532,7 @@ navegador, la PWA o el APK está ejecutando un **build anterior**. La versión
 nuevo no puede apuntar a ngrok.
 
 1. Abre https://inventario-pos-bfw.pages.dev y confirma al pie del login que
-   diga **Inventario POS v1.6.3**.
+   diga **Inventario POS v1.6.5**.
 2. Si aparece la versión vieja, cierra todas las pestañas, borra los datos del
    sitio (o desinstala la PWA) y vuelve a abrir la URL.
 3. En el PC, cierra cualquier `InventarioPOS.exe` viejo y usa el nuevo de
@@ -524,16 +555,18 @@ inventario-pos/
 │   │   ├── models.py        # Usuario, Producto, Mesa, Pedido, Cuenta, Caja...
 │   │   ├── schemas.py       # Validaciones Pydantic
 │   │   └── routes/          # usuarios, mesas, inventario, pedidos, cuentas,
-│   │                        # caja y categorías
+│   │                        # caja, categorías, boliranas y configuración
 │   ├── data/                # Base SQLite generada (ignorada por git)
+│   ├── tests/               # 31 pruebas de integración
 │   ├── requirements.txt
 │   └── run.py               # Entrada del ejecutable
 ├── frontend/
 │   ├── public/              # index.html, manifest, service worker, iconos
 │   ├── src/
-│   │   ├── pages/           # Login, Inventario, Mesas, Pedidos, Caja,
-│   │   │                    # Reportes, Historial, Usuarios
-│   │   ├── components/      # Modales de cuenta, división, cobro, etc.
+│   │   ├── pages/           # Login, Inventario, Mesas, Pedidos, Bolirana,
+│   │   │                    # Caja, Reportes, Historial, Personalización,
+│   │   │                    # Usuarios
+│   │   ├── components/      # Cuenta, división, cobro, tickets, Bolirana...
 │   │   ├── layouts/         # Admin y Bartender
 │   │   └── services/api.ts  # Cliente HTTP
 │   ├── android/             # Proyecto Capacitor
@@ -655,7 +688,7 @@ cambio futuro:
 6. **Cargos trazables.** Todo cargo nuevo guarda `bolirana_partida_id`, número
    de máquina, equipo, fracción y bebidas. Los datos antiguos sin metadatos se
    muestran con el texto legacy, sin romper el cuadre.
-7. **Validación antes de publicar.** Ejecutar las 27 pruebas del backend,
+7. **Validación antes de publicar.** Ejecutar las 31 pruebas del backend,
    `npx tsc --noEmit` y el build de producción. No se publica con pruebas rojas
    ni se recalculan totales sobre datos reales sin respaldo previo.
 
@@ -668,7 +701,7 @@ cambio futuro:
    mensaje.
 3. **`start_dev.sh`:** unificar la ruta del entorno virtual (hoy crea/activa
    `venv` en la raíz pero espera `backend/venv`).
-4. **Pruebas automatizadas:** la suite cubre 27 pruebas de integración
+4. **Pruebas automatizadas:** la suite cubre 31 pruebas de integración
    (Bolirana, cuentas divididas y clientes individuales) en `backend/tests/`.
    Falta ampliar la cobertura de frontend y validar la migración de etiquetas
    históricas en una base antigua.
@@ -676,7 +709,7 @@ cambio futuro:
    inexistente en `HistorialPage.tsx`, borrar `frontend/node_modules/.cache` y
    reconstruir.
 6. **Despliegue público e híbrido:** completado el 30/10/2026 y actualizado el
-   03/11/2026 con Neon + Render Free + Cloudflare Pages. El flujo 1.2.1 fue
+   23/11/2026 con Neon + Render Free + Cloudflare Pages. El flujo 1.2.1 fue
    validado con 7/7 pruebas locales, 7/7 Pages→local y 7/7 Pages→Render. Ver
    [Despliegue en la nube](#despliegue-en-la-nube).
 7. **Render en frío:** ya no se envía ping. La operación interna usa el `.exe`;
@@ -724,13 +757,15 @@ git push -u origin feature/nueva-funcionalidad
 | `v1.6.0` | — | Módulo **Bolirana**: boliranas, partidas por ronda, carga de bebidas con stock y transferencia del consumo a las cuentas |
 | `v1.6.1` | — | Aliases vinculados a mesa/barra/individual, partidas por equipos y varios jugadores por cuenta; se eliminan los jugadores libres |
 | `v1.6.2` | — | Validación de integrantes en todos los equipos y bloqueo de cuentas durante la partida |
-| `v1.6.3` (actual) | — | Cargos de Bolirana unificados por cuenta, títulos compactos y fracciones cortas, tickets consolidados por cuenta y sin `1 ×` en cargos |
+| `v1.6.3` | — | Cargos de Bolirana unificados por cuenta, títulos compactos y fracciones cortas, tickets consolidados por cuenta y sin `1 ×` en cargos; identidad visual La Lechuza y desglose de consumo compacto con detalle desplegable |
+| `v1.6.4` | — | Cargos de Bolirana en Cuentas de Cliente (división + participante), creación o reutilización automática de la cuenta del perdedor, cargos sin producto y tickets separados de la Cuenta General |
+| `v1.6.5` (actual) | — | Reutilización de la última partida de Bolirana con vista previa, quitar/agregar jugadores y reorganizar equipos sin borrar datos; liquidación con destino automático por perdedor y conteo de Cuentas de Cliente |
 
 ## Despliegue en la nube
 
-**Estado (23/11/2026):** modo híbrido implementado y validado. El `.exe`
-conecta a Neon, la detección local/Render funciona y la versión 1.6.3 quedó
-desplegada en Cloudflare Pages y Render.
+**Estado (26/11/2026):** modo híbrido implementado y validado. El `.exe`
+conecta a Neon, la detección local/Render funciona y la versión 1.6.5 queda
+lista para publicarse en Cloudflare Pages y Render.
 
 ### Arquitectura
 

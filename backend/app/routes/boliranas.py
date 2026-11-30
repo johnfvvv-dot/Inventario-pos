@@ -23,12 +23,25 @@ from app.boliranas_servicio import (
     exigir_barra_sin_bolirana,
     exigir_mesa_sin_bolirana,
     partida_activa,
+    participacion_activa_barra,
+    participacion_activa_mesa,
+)
+from app.cuentas_servicio import (
+    alias_existente_en_cuenta,
+    crear_division,
+    crear_participante,
+    mesas_de_cuenta,
+    obtener_o_crear_division_pendiente,
+    recalcular_division,
+    recalcular_participante,
 )
 from app.database import get_db
 from app.models import (
     Bolirana,
     Mesa,
+    Participante,
     ParticipanteBolirana,
+    ParticipanteCargo,
     PartidaBolirana,
     Pedido,
     PedidoItem,
@@ -40,11 +53,13 @@ from app.schemas import (
     BoliranaCreate,
     BoliranaOut,
     CargoBoliranaOut,
+    ConfiguracionPartidaAnteriorOut,
     ConsumoBoliranaOut,
     IniciarPartidaBoliranaIn,
     LiquidarPartidaBoliranaIn,
     PagarCargoBoliranaIn,
     ParticipanteBoliranaOut,
+    ParticipanteConfigAnteriorOut,
     PartidaBoliranaOut,
     PedidoBoliranaCreate,
 )
@@ -256,6 +271,147 @@ def _bolirana_out(db: Session, bolirana: Bolirana) -> BoliranaOut:
     )
 
 
+def _etiqueta_cuenta(mesa: Optional[Mesa], respaldo: str = "Cuenta") -> str:
+    """Nombre visible de una mesa, barra o cliente individual."""
+    if mesa is None:
+        return respaldo
+    if (mesa.tipo or "mesa") == "individual":
+        return f"Individual — {mesa.nombre or 'Cliente'}"
+    return f"Mesa {mesa.numero}"
+
+
+def _motivo_mesa_no_disponible(
+    db: Session, mesa: Optional[Mesa], respaldo: str = "La cuenta"
+) -> Optional[str]:
+    """Explica por qué una cuenta no puede reutilizarse en una nueva partida."""
+    etiqueta = _etiqueta_cuenta(mesa, respaldo)
+    if mesa is None:
+        return f"{etiqueta} ya no existe."
+    if mesa.estado != "ocupada":
+        return f"{etiqueta} está libre."
+    if participacion_activa_mesa(db, mesa):
+        return f"{etiqueta} está en otra partida activa."
+    return None
+
+
+def _motivo_barra_no_disponible(
+    db: Session, numero_barra: int
+) -> Optional[str]:
+    """Explica por qué una barra no puede reutilizarse."""
+    etiqueta = f"Barra {numero_barra}"
+    mesas = (
+        db.query(Mesa)
+        .filter(Mesa.grupo == etiqueta)
+        .order_by(Mesa.posicion, Mesa.id)
+        .all()
+    )
+    if not mesas:
+        return f"{etiqueta} ya no existe."
+    if not any(m.estado == "ocupada" for m in mesas):
+        return f"{etiqueta} no tiene plazas ocupadas."
+    if participacion_activa_barra(db, numero_barra):
+        return f"{etiqueta} está en otra partida activa."
+    return None
+
+
+def _alias_en_partida_activa(db: Session, alias: str) -> bool:
+    """True si el jugador ya está compitiendo en otra partida en curso."""
+    return (
+        db.query(ParticipanteBolirana.id)
+        .join(
+            PartidaBolirana,
+            PartidaBolirana.id == ParticipanteBolirana.partida_id,
+        )
+        .filter(
+            PartidaBolirana.estado == "en_curso",
+            ParticipanteBolirana.tipo == "alias",
+            func.lower(ParticipanteBolirana.alias) == alias.lower(),
+        )
+        .first()
+        is not None
+    )
+
+
+def _motivo_config_no_disponible(
+    db: Session, participante: ParticipanteBolirana
+) -> Optional[str]:
+    """Motivo por el que un participante anterior no puede reutilizarse."""
+    if participante.tipo == "mesa":
+        mesa = (
+            db.query(Mesa)
+            .filter(Mesa.id == participante.mesa_id)
+            .first()
+        )
+        return _motivo_mesa_no_disponible(db, mesa, "La mesa")
+    if participante.tipo == "barra":
+        return _motivo_barra_no_disponible(
+            db, participante.barra_numero or 0
+        )
+
+    alias = (participante.alias or "").strip()
+    if not alias:
+        return "El jugador no tiene nombre."
+    if _alias_en_partida_activa(db, alias):
+        return f"{alias} ya está en otra partida activa."
+    if participante.origen_tipo in {"mesa", "individual"}:
+        mesa = (
+            db.query(Mesa)
+            .filter(Mesa.id == participante.origen_mesa_id)
+            .first()
+        )
+        respaldo = (
+            "El cliente individual"
+            if participante.origen_tipo == "individual"
+            else "La mesa"
+        )
+        return _motivo_mesa_no_disponible(db, mesa, respaldo)
+    if participante.origen_tipo == "barra":
+        return _motivo_barra_no_disponible(
+            db, participante.origen_barra_numero or 0
+        )
+    return f"{alias} no tiene una cuenta de origen."
+
+
+def _configuracion_anterior_out(
+    db: Session, partida: Optional[PartidaBolirana]
+) -> ConfiguracionPartidaAnteriorOut:
+    """Arma la memoria de la última partida finalizada de una bolirana."""
+    if partida is None:
+        return ConfiguracionPartidaAnteriorOut(disponible=False)
+
+    equipos: List[str] = []
+    participantes: List[ParticipanteConfigAnteriorOut] = []
+    for participante in sorted(partida.participantes, key=lambda p: p.id):
+        equipo = (participante.equipo or "").strip() or None
+        if equipo and equipo not in equipos:
+            equipos.append(equipo)
+        motivo = _motivo_config_no_disponible(db, participante)
+        participantes.append(
+            ParticipanteConfigAnteriorOut(
+                tipo=participante.tipo,
+                mesa_id=participante.mesa_id,
+                barra_numero=participante.barra_numero,
+                alias=participante.alias,
+                origen_tipo=participante.origen_tipo,
+                origen_mesa_id=participante.origen_mesa_id,
+                origen_barra_numero=participante.origen_barra_numero,
+                equipo=equipo,
+                etiqueta=participante.etiqueta(),
+                disponible=motivo is None,
+                motivo=motivo,
+            )
+        )
+
+    return ConfiguracionPartidaAnteriorOut(
+        disponible=True,
+        partida_id=partida.id,
+        modalidad=partida.modalidad or "directo",
+        fecha_fin=partida.fecha_fin,
+        equipos=equipos,
+        participantes=participantes,
+    )
+
+
 def _mesa_por_id(db: Session, mesa_id: int) -> Mesa:
     mesa = db.query(Mesa).filter(Mesa.id == mesa_id).first()
     if not mesa:
@@ -362,7 +518,61 @@ def _concepto_cargo(
     return concepto
 
 
-def _crear_cargo_cuenta(
+def _alias_cuenta_cargo(
+    participante: ParticipanteBolirana, mesa: Mesa
+) -> str:
+    """Nombre visible de la cuenta de cliente que recibe el cargo.
+
+    Un jugador vinculado usa su alias; una mesa, barra o cliente individual
+    usa el nombre de la cuenta para que el cargo no se mezcle con la Cuenta
+    General.
+    """
+    if participante.tipo == "alias":
+        alias = (participante.alias or "").strip()
+        return alias or f"Mesa {mesa.numero}"
+    if participante.tipo == "barra":
+        return (
+            (mesa.grupo or "").strip()
+            or f"Barra {participante.barra_numero or mesa.numero // 100}"
+        )
+    if (mesa.tipo or "mesa") == "individual":
+        return (mesa.nombre or "").strip() or "Cliente individual"
+    return (mesa.nombre or "").strip() or f"Mesa {mesa.numero}"
+
+
+def _participante_para_cargo(
+    db: Session, mesa: Mesa, alias: str, usuario_id: int
+) -> Participante:
+    """Busca la cuenta del cliente o la crea con la misma estructura de Alias.
+
+    Reutiliza ``obtener_o_crear_division_pendiente`` y ``crear_participante``.
+    Si el alias ya existe en la división pendiente pero ya fue pagado, se abre
+    una división nueva para no mezclar dos cuentas del mismo cliente.
+    """
+    mesas = mesas_de_cuenta(db, mesa)
+    existente = alias_existente_en_cuenta(
+        db, mesas, alias, solo_impagos=True
+    )
+    if existente is not None:
+        return existente
+
+    division = obtener_o_crear_division_pendiente(db, mesa, usuario_id)
+    # Se consulta la base y no la relación en memoria: el participante pudo
+    # crearse en esta misma sesión con ``crear_participante``.
+    ya_existe = (
+        db.query(Participante)
+        .filter(
+            Participante.division_id == division.id,
+            func.lower(Participante.alias) == alias.strip().lower(),
+        )
+        .first()
+    )
+    if ya_existe is not None:
+        division = crear_division(db, mesa, usuario_id)
+    return crear_participante(db, division, alias)
+
+
+def _crear_cargo_cliente(
     db: Session,
     partida: PartidaBolirana,
     participante: ParticipanteBolirana,
@@ -374,38 +584,37 @@ def _crear_cargo_cuenta(
     bebidas: Optional[str] = None,
     fraccion_num: Optional[int] = None,
     fraccion_den: Optional[int] = None,
-) -> Pedido:
-    """Crea un cargo abierto en la cuenta de origen del perdedor."""
-    alias_cliente = None
-    if participante.tipo == "alias":
-        alias_cliente = participante.alias
-    elif (mesa.tipo or "mesa") == "individual":
-        alias_cliente = mesa.nombre
+) -> ParticipanteCargo:
+    """Carga el consumo de Bolirana en la cuenta del perdedor.
 
-    cargo = Pedido(
-        mesa_id=mesa.id,
-        usuario_id=usuario_id,
-        fecha=ahora,
-        total=round(float(monto), 2),
-        estado="abierto",
+    El cargo vive en ``Division`` + ``Participante`` (Cuenta de Cliente) y no
+    crea un pedido abierto en la Cuenta General. No vuelve a descontar stock:
+    la bebida ya se descontó al cargar la ronda.
+    """
+    alias = _alias_cuenta_cargo(participante, mesa)
+    cliente = _participante_para_cargo(db, mesa, alias, usuario_id)
+    cargo = ParticipanteCargo(
+        participante_id=cliente.id,
         concepto=_concepto_cargo(partida, participante),
-        concepto_detalle=detalle,
+        detalle=detalle,
+        monto=round(float(monto), 2),
         bolirana_numero=_numero_bolirana(partida),
         bolirana_equipo=participante.equipo or None,
         bolirana_fraccion_num=fraccion_num,
         bolirana_fraccion_den=fraccion_den,
         bolirana_bebidas=bebidas,
         bolirana_partida_id=partida.id,
-        fecha_ocupacion=mesa.fecha_ocupacion or ahora,
-        alias_cliente=alias_cliente,
-        es_pago_division=0,
+        participante_bolirana_id=participante.id,
+        fecha=ahora,
     )
-    cargo.guardar_origen(mesa)
+    db.add(cargo)
+    db.flush()
+    recalcular_participante(db, cliente)
+    recalcular_division(db, cliente.division)
     if not mesa.fecha_ocupacion:
         mesa.fecha_ocupacion = ahora
     mesa.estado = "ocupada"
-    db.add(cargo)
-    db.flush()
+    participante.estado_pago = "transferido"
     return cargo
 
 
@@ -473,7 +682,9 @@ def _liquidar_participante(
 
     mesa = _mesa_destino_participante(db, participante)
     if mesa is not None:
-        cargo = _crear_cargo_cuenta(
+        # El cargo se suma a la Cuenta de Cliente (División + Participante).
+        # El pedido financiero se crea recién al cobrar esa cuenta.
+        _crear_cargo_cliente(
             db,
             partida,
             participante,
@@ -486,7 +697,7 @@ def _liquidar_participante(
             fraccion_num,
             fraccion_den,
         )
-        participante.estado_pago = "transferido"
+        participante.pedido_cobro_id = None
     else:
         cargo = _crear_cargo_alias(
             db,
@@ -501,7 +712,7 @@ def _liquidar_participante(
             fraccion_den,
         )
         participante.estado_pago = "pendiente"
-    participante.pedido_cobro_id = cargo.id
+        participante.pedido_cobro_id = cargo.id
 
 
 # ------------------------------------------------------------------
@@ -548,6 +759,40 @@ def cargos_pendientes(db: Session = Depends(get_db)):
         )
         for pedido, partida, bolirana in filas
     ]
+
+
+@router.get(
+    "/{bolirana_id}/configuracion-anterior",
+    response_model=ConfiguracionPartidaAnteriorOut,
+)
+def configuracion_anterior(
+    bolirana_id: int, db: Session = Depends(get_db)
+):
+    """Última configuración finalizada para iniciar una partida con un clic.
+
+    La memoria se toma de la partida finalizada más reciente de la máquina:
+    no se guarda una copia y no se modifica ningún alias, mesa, división ni
+    historial. Cada participante indica si su cuenta sigue disponible.
+    """
+    bolirana = _bolirana(db, bolirana_id)
+    partida = (
+        db.query(PartidaBolirana)
+        .options(
+            joinedload(PartidaBolirana.participantes).joinedload(
+                ParticipanteBolirana.mesa
+            ),
+            joinedload(PartidaBolirana.participantes).joinedload(
+                ParticipanteBolirana.origen_mesa
+            ),
+        )
+        .filter(
+            PartidaBolirana.bolirana_id == bolirana.id,
+            PartidaBolirana.estado == "finalizada",
+        )
+        .order_by(PartidaBolirana.id.desc())
+        .first()
+    )
+    return _configuracion_anterior_out(db, partida)
 
 
 @router.get("/{bolirana_id}", response_model=BoliranaOut)

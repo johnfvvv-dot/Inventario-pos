@@ -74,6 +74,16 @@ class BoliranaTest(unittest.TestCase):
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         return respuesta.json()
 
+    def cargos_de_cuenta(self, cuenta: dict) -> list:
+        """Cargos de Bolirana que viven en las cuentas de cliente."""
+        return [
+            item
+            for division in cuenta["divisiones"]
+            for participante in division["participantes"]
+            for item in participante["items"]
+            if item.get("es_cargo")
+        ]
+
     # ------------------------------------------------------------------
     # Configuración
     # ------------------------------------------------------------------
@@ -344,28 +354,31 @@ class BoliranaTest(unittest.TestCase):
         self.assertEqual(cierre_turno.status_code, 409, cierre_turno.text)
         self.assertIn("pedidos pendientes de pago", cierre_turno.json()["detail"])
 
-        # La mesa recibe el cargo en su cuenta general con el concepto.
+        # El cargo vive en una Cuenta de Cliente (división), no en la Cuenta
+        # General: la mesa directa y el alias reciben su parte por separado.
         cuenta = self.client.get(f"/api/cuentas/mesa/{mesa['id']}").json()
         # Ya liquidada, la cuenta deja de estar en modo solo consulta.
         self.assertFalse(cuenta["en_bolirana"])
         self.assertIsNone(cuenta["bolirana_nombre"])
-        cargos = [
-            p
-            for p in cuenta["pedidos"]
-            if p["concepto"] and "Bolirana" in p["concepto"]
-        ]
+        self.assertEqual(cuenta["pedidos"], [])
+        self.assertAlmostEqual(cuenta["total_general"], 0.0, places=2)
+        self.assertAlmostEqual(
+            cuenta["total_divisiones"], total_ronda, places=2
+        )
+        cargos = self.cargos_de_cuenta(cuenta)
         self.assertEqual(len(cargos), 2)
         for cargo in cargos:
-            self.assertAlmostEqual(cargo["total"], esperado, places=2)
+            self.assertAlmostEqual(cargo["subtotal"], esperado, places=2)
         self.assertAlmostEqual(
-            sum(p["total"] for p in cargos), total_ronda, places=2
+            sum(c["subtotal"] for c in cargos), total_ronda, places=2
         )
         for cargo in cargos:
-            self.assertTrue(cargo["concepto"].startswith("Bolirana #1"))
-            self.assertEqual(
-                cargo["concepto_detalle"], "½ de: 2 Refresco"
+            self.assertTrue(
+                cargo["producto_nombre"].startswith("Bolirana #1")
             )
-        conceptos = {p["concepto"] for p in cargos}
+            self.assertEqual(cargo["detalle"], "½ de: 2 Refresco")
+        self.assertEqual({c["alias"] for c in cargos}, {"Mesa 901", "Carlos"})
+        conceptos = {c["producto_nombre"] for c in cargos}
         self.assertIn("Bolirana #1", conceptos)
         self.assertIn("Bolirana #1 · Carlos", conceptos)
 
@@ -377,17 +390,28 @@ class BoliranaTest(unittest.TestCase):
         )
         self.assertEqual(cierre.status_code, 200, cierre.text)
 
-        # Los dos cargos de la misma cuenta se consolidan en un único ticket:
-        # una sola fila visual, con las fracciones sumadas.
+        # Cada Cuenta de Cliente conserva su propio ticket: la mesa directa y
+        # el alias no se mezclan en un mismo comprobante.
         tickets = self.client.get("/api/caja/tickets").json()["tickets"]
-        ticket_mesa = next(t for t in tickets if t["mesa"] == "Mesa 901")
-        self.assertEqual(len(ticket_mesa["items"]), 1)
-        cargo_ticket = ticket_mesa["items"][0]
-        self.assertTrue(cargo_ticket["es_cargo"])
-        self.assertEqual(cargo_ticket["nombre"], "Bolirana #1 · Carlos")
-        self.assertEqual(cargo_ticket["detalle"], "Ronda completa: 2 Refresco")
-        self.assertAlmostEqual(cargo_ticket["subtotal"], total_ronda, places=2)
-        self.assertAlmostEqual(ticket_mesa["total"], total_ronda, places=2)
+        tickets_mesa = [t for t in tickets if t["mesa"] == "Mesa 901"]
+        self.assertEqual(len(tickets_mesa), 2)
+        por_alias = {t["alias"]: t for t in tickets_mesa}
+        self.assertEqual(set(por_alias), {"Mesa 901", "Carlos"})
+        for ticket in tickets_mesa:
+            self.assertEqual(len(ticket["items"]), 1)
+            cargo_ticket = ticket["items"][0]
+            self.assertTrue(cargo_ticket["es_cargo"])
+            self.assertEqual(cargo_ticket["detalle"], "½ de: 2 Refresco")
+            self.assertAlmostEqual(
+                cargo_ticket["subtotal"], esperado, places=2
+            )
+            self.assertAlmostEqual(ticket["total"], esperado, places=2)
+        self.assertEqual(
+            por_alias["Mesa 901"]["items"][0]["nombre"], "Bolirana #1"
+        )
+        self.assertEqual(
+            por_alias["Carlos"]["items"][0]["nombre"], "Bolirana #1 · Carlos"
+        )
 
         # El consumo se registra una sola vez en el historial del turno, con
         # su detalle de bebidas y fracción.
@@ -516,19 +540,16 @@ class BoliranaTest(unittest.TestCase):
 
         cuenta = self.client.get(f"/api/cuentas/mesa/{mesa['id']}").json()
         self.assertFalse(cuenta["en_bolirana"])
-        cargos = [
-            p
-            for p in cuenta["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        self.assertEqual(cuenta["pedidos"], [])
+        cargos = self.cargos_de_cuenta(cuenta)
         self.assertEqual(len(cargos), 1)
-        self.assertAlmostEqual(cargos[0]["total"], total, places=2)
+        self.assertEqual(cargos[0]["alias"], "Luis")
+        self.assertAlmostEqual(cargos[0]["subtotal"], total, places=2)
         self.assertEqual(
-            cargos[0]["concepto"], f"Bolirana #{bolirana['id']} · Luis"
+            cargos[0]["producto_nombre"],
+            f"Bolirana #{bolirana['id']} · Luis",
         )
-        self.assertEqual(
-            cargos[0]["concepto_detalle"], "Ronda completa: 1 Refresco"
-        )
+        self.assertEqual(cargos[0]["detalle"], "Ronda completa: 1 Refresco")
 
         cierre = self.client.post(
             f"/api/cuentas/mesa/{mesa['id']}/cerrar",
@@ -610,7 +631,9 @@ class BoliranaTest(unittest.TestCase):
         barra_participante = next(
             p for p in participantes if p["tipo"] == "barra"
         )
-        self.assertEqual(ana["etiqueta"], "Ana · Individual")
+        self.assertEqual(
+            ana["etiqueta"], "Ana · Individual — Cliente Equipos"
+        )
         self.assertEqual(ana["origen_tipo"], "individual")
         self.assertEqual(ana["equipo"], "Azules")
         self.assertEqual(barra_participante["equipo"], "Azules")
@@ -655,57 +678,56 @@ class BoliranaTest(unittest.TestCase):
             f"/api/cuentas/mesa/{individual['id']}"
         ).json()
         self.assertFalse(cuenta_individual["en_bolirana"])
-        cargos_individual = [
-            p
-            for p in cuenta_individual["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        # El pedido normal sigue en la Cuenta General; el cargo de Bolirana
+        # vive en la Cuenta de Cliente del individuo.
+        self.assertEqual(len(cuenta_individual["pedidos"]), 1)
+        self.assertAlmostEqual(
+            cuenta_individual["total_general"],
+            round(self.hamburguesa["precio"] * 2, 2),
+            places=2,
+        )
+        cargos_individual = self.cargos_de_cuenta(cuenta_individual)
         self.assertEqual(len(cargos_individual), 1)
+        # El jugador vinculado conserva su alias como Cuenta de Cliente.
+        self.assertEqual(cargos_individual[0]["alias"], "Ana")
         self.assertEqual(
-            cargos_individual[0]["concepto"],
+            cargos_individual[0]["producto_nombre"],
             f"Bolirana #{bolirana['id']} · Ana (Azules)",
         )
         self.assertAlmostEqual(
-            cargos_individual[0]["total"], base, places=2
+            cargos_individual[0]["subtotal"], base, places=2
         )
         self.assertEqual(
-            cargos_individual[0]["concepto_detalle"],
+            cargos_individual[0]["detalle"],
             "1/3 de: 2 Refresco",
         )
 
         cuenta_barra = self.client.get("/api/cuentas/barra/96").json()
-        cargos_barra = [
-            p
-            for p in cuenta_barra["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        self.assertEqual(cuenta_barra["pedidos"], [])
+        cargos_barra = self.cargos_de_cuenta(cuenta_barra)
         # La barra recibe el cargo directo y el de Beto, su jugador vinculado.
         self.assertEqual(len(cargos_barra), 2)
-        cargo_beto = next(p for p in cargos_barra if p["alias"] == "Beto")
-        cargo_barra = next(p for p in cargos_barra if p["alias"] is None)
-        self.assertAlmostEqual(cargo_beto["total"], base, places=2)
-        self.assertAlmostEqual(cargo_barra["total"], ultimo, places=2)
+        por_alias = {c["alias"]: c for c in cargos_barra}
+        self.assertEqual(set(por_alias), {"Beto", "Barra 96"})
+        self.assertAlmostEqual(por_alias["Beto"]["subtotal"], base, places=2)
         self.assertAlmostEqual(
-            sum(p["total"] for p in cargos_barra),
+            por_alias["Barra 96"]["subtotal"], ultimo, places=2
+        )
+        self.assertAlmostEqual(
+            sum(c["subtotal"] for c in cargos_barra),
             round(total - base, 2),
             places=2,
         )
         for cargo in cargos_barra:
-            self.assertEqual(
-                cargo["concepto_detalle"],
-                "1/3 de: 2 Refresco",
-            )
+            self.assertEqual(cargo["detalle"], "1/3 de: 2 Refresco")
 
         # El equipo ganador no recibe cargo.
         cuenta_mesa = self.client.get(
             f"/api/cuentas/mesa/{mesa['id']}"
         ).json()
-        self.assertFalse(
-            any(
-                p.get("bolirana_partida_id") is not None
-                for p in cuenta_mesa["pedidos"]
-            )
-        )
+        self.assertEqual(cuenta_mesa["pedidos"], [])
+        self.assertEqual(cuenta_mesa["divisiones"], [])
+        self.assertEqual(self.cargos_de_cuenta(cuenta_mesa), [])
 
         # Limpieza: cerrar las cuentas participantes.
         cierre_individual = self.client.post(
@@ -716,21 +738,31 @@ class BoliranaTest(unittest.TestCase):
             cierre_individual.status_code, 200, cierre_individual.text
         )
 
-        # El cliente individual genera un único ticket con el pedido normal y
-        # el cargo de Bolirana agrupados.
+        # El pedido normal y el cargo de Bolirana se cobran juntos, pero cada
+        # uno conserva su ticket: Cuenta General y Cuenta de Cliente.
         tickets = self.client.get("/api/caja/tickets").json()["tickets"]
         tickets_individual = [
             t
             for t in tickets
-            if t["tipo"] == "individual"
-            and t["alias"] == "Cliente Equipos"
+            if t["mesa"] == "Individual"
+            and t["alias"] in {"Cliente Equipos", "Ana"}
         ]
-        self.assertEqual(len(tickets_individual), 1)
-        ticket = tickets_individual[0]
-        self.assertEqual(ticket["mesa"], "Individual")
-        self.assertEqual(ticket["forma_pago"], "efectivo")
+        self.assertEqual(len(tickets_individual), 2)
+        for ticket in tickets_individual:
+            self.assertEqual(ticket["mesa"], "Individual")
+            self.assertEqual(ticket["forma_pago"], "efectivo")
+        ticket_productos = next(
+            t
+            for t in tickets_individual
+            if any(i["nombre"] == "Hamburguesa" for i in t["items"])
+        )
+        ticket_cargo = next(
+            t
+            for t in tickets_individual
+            if any(i["es_cargo"] for i in t["items"])
+        )
         hamburguesa_item = next(
-            i for i in ticket["items"] if i["nombre"] == "Hamburguesa"
+            i for i in ticket_productos["items"] if i["nombre"] == "Hamburguesa"
         )
         self.assertEqual(hamburguesa_item["cantidad"], 2)
         self.assertAlmostEqual(
@@ -738,12 +770,14 @@ class BoliranaTest(unittest.TestCase):
             self.hamburguesa["precio"] * 2,
             places=2,
         )
-        cargo_ticket = next(
-            i
-            for i in ticket["items"]
-            if i["nombre"].startswith("Bolirana #")
+        self.assertAlmostEqual(
+            ticket_productos["total"],
+            round(self.hamburguesa["precio"] * 2, 2),
+            places=2,
         )
-        self.assertTrue(cargo_ticket["es_cargo"])
+        cargo_ticket = next(
+            i for i in ticket_cargo["items"] if i["es_cargo"]
+        )
         self.assertEqual(
             cargo_ticket["nombre"],
             f"Bolirana #{bolirana['id']} · Ana (Azules)",
@@ -753,14 +787,10 @@ class BoliranaTest(unittest.TestCase):
             "1/3 de: 2 Refresco",
         )
         self.assertAlmostEqual(cargo_ticket["subtotal"], base, places=2)
+        self.assertAlmostEqual(ticket_cargo["total"], base, places=2)
         self.assertAlmostEqual(
-            ticket["total"],
+            sum(t["total"] for t in tickets_individual),
             round(self.hamburguesa["precio"] * 2 + base, 2),
-            places=2,
-        )
-        self.assertAlmostEqual(
-            ticket["total"],
-            round(sum(i["subtotal"] for i in ticket["items"]), 2),
             places=2,
         )
 
@@ -847,19 +877,16 @@ class BoliranaTest(unittest.TestCase):
 
         cuenta = self.client.get("/api/cuentas/barra/97").json()
         self.assertFalse(cuenta["en_bolirana"])
-        cargos = [
-            p
-            for p in cuenta["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        self.assertEqual(cuenta["pedidos"], [])
+        cargos = self.cargos_de_cuenta(cuenta)
         self.assertEqual(len(cargos), 1)
-        self.assertAlmostEqual(cargos[0]["total"], total, places=2)
+        self.assertEqual(cargos[0]["alias"], "Marta")
+        self.assertAlmostEqual(cargos[0]["subtotal"], total, places=2)
         self.assertEqual(
-            cargos[0]["concepto"], f"Bolirana #{bolirana['id']} · Marta"
+            cargos[0]["producto_nombre"],
+            f"Bolirana #{bolirana['id']} · Marta",
         )
-        self.assertEqual(
-            cargos[0]["concepto_detalle"], "Ronda completa: 1 Refresco"
-        )
+        self.assertEqual(cargos[0]["detalle"], "Ronda completa: 1 Refresco")
 
         cierre = self.client.post(
             "/api/cuentas/barra/97/cerrar",
@@ -928,25 +955,23 @@ class BoliranaTest(unittest.TestCase):
         cuenta_dos = self.client.get(
             f"/api/cuentas/mesa/{mesa_dos['id']}"
         ).json()
-        cargos_mesas = [
-            p
-            for p in cuenta_uno["pedidos"] + cuenta_dos["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        for cuenta in (cuenta_uno, cuenta_dos):
+            self.assertEqual(cuenta["pedidos"], [])
+            self.assertAlmostEqual(cuenta["total_general"], 0.0, places=2)
+        cargos_mesas = self.cargos_de_cuenta(cuenta_uno) + self.cargos_de_cuenta(
+            cuenta_dos
+        )
         self.assertEqual(len(cargos_mesas), len(participantes))
         self.assertEqual(len(cargos_mesas), 4)
 
-        montos = [p["total"] for p in cargos_mesas]
+        montos = [c["subtotal"] for c in cargos_mesas]
         self.assertAlmostEqual(sum(montos), total, places=2)
         self.assertEqual(
-            {p["alias"] for p in cargos_mesas},
-            {"Jugador Uno", "Jugador Dos", None},
+            {c["alias"] for c in cargos_mesas},
+            {"Mesa 905", "Jugador Uno", "Mesa 906", "Jugador Dos"},
         )
         for cargo in cargos_mesas:
-            self.assertEqual(
-                cargo["concepto_detalle"],
-                "1/4 de: 2 Refresco",
-            )
+            self.assertEqual(cargo["detalle"], "1/4 de: 2 Refresco")
 
         for mesa in (mesa_uno, mesa_dos):
             cierre = self.client.post(
@@ -1072,45 +1097,38 @@ class BoliranaTest(unittest.TestCase):
         )
         self.assertEqual(liquidar.status_code, 200, liquidar.text)
 
-        # Los dos integrantes del equipo perdedor cargan a la misma mesa.
+        # Los dos integrantes del equipo perdedor cargan a la misma mesa,
+        # cada uno en su propia Cuenta de Cliente.
         cuenta_mesa = self.client.get(
             f"/api/cuentas/mesa/{mesa['id']}"
         ).json()
-        cargos = [
-            p
-            for p in cuenta_mesa["pedidos"]
-            if p.get("bolirana_partida_id") is not None
-        ]
+        self.assertEqual(cuenta_mesa["pedidos"], [])
+        cargos = self.cargos_de_cuenta(cuenta_mesa)
         self.assertEqual(len(cargos), 2)
-        self.assertEqual({p["alias"] for p in cargos}, {"Camilo", "Andrés"})
+        self.assertEqual({c["alias"] for c in cargos}, {"Camilo", "Andrés"})
         self.assertEqual(
-            {p["concepto"] for p in cargos},
+            {c["producto_nombre"] for c in cargos},
             {
                 f"Bolirana #{bolirana['id']} · Camilo (Equipo A)",
                 f"Bolirana #{bolirana['id']} · Andrés (Equipo A)",
             },
         )
         self.assertAlmostEqual(
-            sum(p["total"] for p in cargos), total, places=2
+            sum(c["subtotal"] for c in cargos), total, places=2
         )
         base = round(total / 2, 2)
-        self.assertAlmostEqual(cargos[0]["total"], base, places=2)
+        self.assertAlmostEqual(cargos[0]["subtotal"], base, places=2)
         self.assertAlmostEqual(
-            cargos[1]["total"], round(total - base, 2), places=2
+            cargos[1]["subtotal"], round(total - base, 2), places=2
         )
         for cargo in cargos:
-            self.assertEqual(
-                cargo["concepto_detalle"], "½ de: 2 Refresco"
-            )
+            self.assertEqual(cargo["detalle"], "½ de: 2 Refresco")
 
         # La barra ganadora no recibe cargos.
         cuenta_barra = self.client.get("/api/cuentas/barra/98").json()
-        self.assertFalse(
-            any(
-                p.get("bolirana_partida_id") is not None
-                for p in cuenta_barra["pedidos"]
-            )
-        )
+        self.assertEqual(cuenta_barra["pedidos"], [])
+        self.assertEqual(cuenta_barra["divisiones"], [])
+        self.assertEqual(self.cargos_de_cuenta(cuenta_barra), [])
 
         cierre_mesa = self.client.post(
             f"/api/cuentas/mesa/{mesa['id']}/cerrar",
@@ -1118,22 +1136,27 @@ class BoliranaTest(unittest.TestCase):
         )
         self.assertEqual(cierre_mesa.status_code, 200, cierre_mesa.text)
 
-        # Los dos perdedores de la misma mesa se agrupan en una sola fila
-        # dentro de un único ticket, sumando fracciones y montos.
+        # Cada perdedor conserva su ticket individual, con su fracción.
         tickets = self.client.get("/api/caja/tickets").json()["tickets"]
-        ticket_mesa = next(t for t in tickets if t["mesa"] == "Mesa 907")
-        self.assertEqual(len(ticket_mesa["items"]), 1)
-        cargo_ticket = ticket_mesa["items"][0]
-        self.assertTrue(cargo_ticket["es_cargo"])
+        tickets_mesa = [t for t in tickets if t["mesa"] == "Mesa 907"]
+        self.assertEqual(len(tickets_mesa), 2)
+        por_alias = {t["alias"]: t for t in tickets_mesa}
+        self.assertEqual(set(por_alias), {"Camilo", "Andrés"})
+        for ticket in tickets_mesa:
+            self.assertEqual(len(ticket["items"]), 1)
+            cargo_ticket = ticket["items"][0]
+            self.assertTrue(cargo_ticket["es_cargo"])
+            self.assertEqual(cargo_ticket["detalle"], "½ de: 2 Refresco")
+            self.assertAlmostEqual(
+                cargo_ticket["subtotal"], base, places=2
+            )
         self.assertEqual(
-            cargo_ticket["nombre"],
-            f"Bolirana #{bolirana['id']} · Camilo y Andrés (Equipo A)",
+            por_alias["Camilo"]["items"][0]["nombre"],
+            f"Bolirana #{bolirana['id']} · Camilo (Equipo A)",
         )
-        self.assertEqual(
-            cargo_ticket["detalle"], "Ronda completa: 2 Refresco"
+        self.assertAlmostEqual(
+            sum(t["total"] for t in tickets_mesa), total, places=2
         )
-        self.assertAlmostEqual(cargo_ticket["subtotal"], total, places=2)
-        self.assertAlmostEqual(ticket_mesa["total"], total, places=2)
         cierre_barra = self.client.post(
             "/api/cuentas/barra/98/cerrar",
             params={"forma_pago": "efectivo", "liberar_barra": "true"},
@@ -1199,6 +1222,440 @@ class BoliranaTest(unittest.TestCase):
             params={"forma_pago": "efectivo"},
         )
         self.assertEqual(cierre.status_code, 200, cierre.text)
+        eliminada = self.client.delete(
+            f"/api/boliranas/{bolirana['id']}", params={"usuario_id": 1}
+        )
+        self.assertEqual(eliminada.status_code, 200, eliminada.text)
+
+    def test_02h_cargo_separa_cuenta_de_cliente_ya_pagada(self):
+        """Si la cuenta del cliente ya pagó, el cargo abre una división nueva."""
+        self.client.put(
+            "/api/configuracion/modulos",
+            json={"usuario_id": 1, "modulo_bolirana": True},
+        )
+        mesa = self.crear_mesa(908)
+        self.ocupar_mesa(mesa["id"])
+
+        # Pedido normal que permite crear la primera división.
+        pedido = self.client.post(
+            "/api/pedidos/",
+            json={
+                "mesa_id": mesa["id"],
+                "usuario_id": 1,
+                "items": [
+                    {"producto_id": self.hamburguesa["id"], "cantidad": 1}
+                ],
+            },
+        )
+        self.assertEqual(pedido.status_code, 201, pedido.text)
+
+        # Carlos y Pedro comparten una división pendiente; Carlos ya pagó.
+        alias_carlos = self.client.post(
+            "/api/cuentas/alias",
+            json={"mesa_id": mesa["id"], "usuario_id": 1, "alias": "Carlos"},
+        )
+        self.assertEqual(alias_carlos.status_code, 201, alias_carlos.text)
+        division_vieja = alias_carlos.json()
+        alias_pedro = self.client.post(
+            "/api/cuentas/alias",
+            json={"mesa_id": mesa["id"], "usuario_id": 1, "alias": "Pedro"},
+        )
+        self.assertEqual(alias_pedro.status_code, 201, alias_pedro.text)
+        self.assertEqual(alias_pedro.json()["id"], division_vieja["id"])
+        carlos_viejo = next(
+            p
+            for p in alias_pedro.json()["participantes"]
+            if p["alias"] == "Carlos"
+        )
+        pago = self.client.post(
+            f"/api/cuentas/participante/{carlos_viejo['id']}/pagar",
+            params={"forma_pago": "efectivo"},
+        )
+        self.assertEqual(pago.status_code, 200, pago.text)
+
+        # La división sigue pendiente por Pedro, pero Carlos ya está pagado.
+        divisiones = self.client.get(
+            f"/api/cuentas/mesa/{mesa['id']}/divisiones"
+        ).json()
+        self.assertEqual(len(divisiones), 1)
+        self.assertEqual(divisiones[0]["estado"], "pendiente")
+
+        bolirana = self.crear_bolirana("Bolirana División Existente")
+        partida = self.iniciar_partida(
+            bolirana["id"],
+            [
+                {
+                    "tipo": "alias",
+                    "alias": "Carlos",
+                    "origen_tipo": "mesa",
+                    "origen_mesa_id": mesa["id"],
+                },
+                {
+                    "tipo": "alias",
+                    "alias": "Pedro",
+                    "origen_tipo": "mesa",
+                    "origen_mesa_id": mesa["id"],
+                },
+            ],
+        )
+        carlos = next(
+            p
+            for p in partida["partida"]["participantes"]
+            if p["alias"] == "Carlos"
+        )
+        carga = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/pedidos",
+            json={
+                "usuario_id": 1,
+                "items": [{"producto_id": self.refresco["id"], "cantidad": 1}],
+            },
+        )
+        self.assertEqual(carga.status_code, 200, carga.text)
+        total = carga.json()["partida"]["total_bebidas"]
+        liquidar = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/finalizar",
+            json={"usuario_id": 1, "perdedores": [carlos["id"]]},
+        )
+        self.assertEqual(liquidar.status_code, 200, liquidar.text)
+
+        cuenta = self.client.get(f"/api/cuentas/mesa/{mesa['id']}").json()
+        # La hamburguesa sigue en la Cuenta General; el cargo no la infla.
+        self.assertEqual(len(cuenta["pedidos"]), 1)
+        self.assertAlmostEqual(
+            cuenta["total_general"],
+            self.hamburguesa["precio"],
+            places=2,
+        )
+        # Dos divisiones: la vieja (Carlos pagado, Pedro pendiente) y una
+        # nueva para el cargo porque la cuenta de Carlos ya estaba pagada.
+        self.assertEqual(len(cuenta["divisiones"]), 2)
+        nuevas = [
+            d
+            for d in cuenta["divisiones"]
+            if d["id"] != division_vieja["id"]
+        ]
+        self.assertEqual(len(nuevas), 1)
+        cargos = self.cargos_de_cuenta(cuenta)
+        self.assertEqual(len(cargos), 1)
+        self.assertEqual(cargos[0]["alias"], "Carlos")
+        self.assertAlmostEqual(cargos[0]["subtotal"], total, places=2)
+        self.assertEqual(cargos[0]["detalle"], "Ronda completa: 1 Refresco")
+
+        # Al cobrar la cuenta se pagan la división vieja y la nueva.
+        cierre = self.client.post(
+            f"/api/cuentas/mesa/{mesa['id']}/cerrar",
+            params={"forma_pago": "efectivo", "liberar_mesa": "true"},
+        )
+        self.assertEqual(cierre.status_code, 200, cierre.text)
+        self.assertEqual(cierre.json()["total"], 0.0)
+        eliminada = self.client.delete(
+            f"/api/boliranas/{bolirana['id']}", params={"usuario_id": 1}
+        )
+        self.assertEqual(eliminada.status_code, 200, eliminada.text)
+
+    def test_02i_cargo_se_suma_a_cuenta_de_cliente_existente(self):
+        """Un cargo impago reutiliza la división y el alias ya existentes."""
+        self.client.put(
+            "/api/configuracion/modulos",
+            json={"usuario_id": 1, "modulo_bolirana": True},
+        )
+        mesa = self.crear_mesa(910)
+        self.ocupar_mesa(mesa["id"])
+        pedido = self.client.post(
+            "/api/pedidos/",
+            json={
+                "mesa_id": mesa["id"],
+                "usuario_id": 1,
+                "items": [
+                    {"producto_id": self.hamburguesa["id"], "cantidad": 1}
+                ],
+            },
+        )
+        self.assertEqual(pedido.status_code, 201, pedido.text)
+
+        alias = self.client.post(
+            "/api/cuentas/alias",
+            json={"mesa_id": mesa["id"], "usuario_id": 1, "alias": "Carlos"},
+        )
+        self.assertEqual(alias.status_code, 201, alias.text)
+        division = alias.json()
+
+        bolirana = self.crear_bolirana("Bolirana Cuenta Existente")
+        partida = self.iniciar_partida(
+            bolirana["id"],
+            [
+                {
+                    "tipo": "alias",
+                    "alias": "Carlos",
+                    "origen_tipo": "mesa",
+                    "origen_mesa_id": mesa["id"],
+                },
+                {
+                    "tipo": "alias",
+                    "alias": "Pedro",
+                    "origen_tipo": "mesa",
+                    "origen_mesa_id": mesa["id"],
+                },
+            ],
+        )
+        carlos = next(
+            p
+            for p in partida["partida"]["participantes"]
+            if p["alias"] == "Carlos"
+        )
+        carga = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/pedidos",
+            json={
+                "usuario_id": 1,
+                "items": [{"producto_id": self.refresco["id"], "cantidad": 1}],
+            },
+        )
+        self.assertEqual(carga.status_code, 200, carga.text)
+        total = carga.json()["partida"]["total_bebidas"]
+        liquidar = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/finalizar",
+            json={"usuario_id": 1, "perdedores": [carlos["id"]]},
+        )
+        self.assertEqual(liquidar.status_code, 200, liquidar.text)
+
+        cuenta = self.client.get(f"/api/cuentas/mesa/{mesa['id']}").json()
+        # No se duplica la cuenta del cliente: sigue existiendo una división.
+        self.assertEqual(len(cuenta["divisiones"]), 1)
+        self.assertEqual(cuenta["divisiones"][0]["id"], division["id"])
+        self.assertEqual(
+            [p["alias"] for p in cuenta["divisiones"][0]["participantes"]],
+            ["Carlos"],
+        )
+        cargos = self.cargos_de_cuenta(cuenta)
+        self.assertEqual(len(cargos), 1)
+        self.assertEqual(cargos[0]["alias"], "Carlos")
+        self.assertAlmostEqual(cargos[0]["subtotal"], total, places=2)
+        # La Cuenta General conserva solo la hamburguesa.
+        self.assertEqual(len(cuenta["pedidos"]), 1)
+        self.assertAlmostEqual(
+            cuenta["total_general"],
+            self.hamburguesa["precio"],
+            places=2,
+        )
+
+        cierre = self.client.post(
+            f"/api/cuentas/mesa/{mesa['id']}/cerrar",
+            params={"forma_pago": "efectivo", "liberar_mesa": "true"},
+        )
+        self.assertEqual(cierre.status_code, 200, cierre.text)
+        eliminada = self.client.delete(
+            f"/api/boliranas/{bolirana['id']}", params={"usuario_id": 1}
+        )
+        self.assertEqual(eliminada.status_code, 200, eliminada.text)
+
+    def test_02j_cliente_individual_directo_recibe_cargo_en_su_cuenta(self):
+        """Un cliente individual directo recibe el cargo en su Cuenta de Cliente."""
+        self.client.put(
+            "/api/configuracion/modulos",
+            json={"usuario_id": 1, "modulo_bolirana": True},
+        )
+        individual = self.client.post(
+            "/api/mesas/individual",
+            json={"nombre": "Cliente Directo Bolirana"},
+        ).json()
+        rival = self.crear_mesa(911)
+        self.ocupar_mesa(rival["id"])
+        pedido = self.client.post(
+            "/api/pedidos/",
+            json={
+                "mesa_id": individual["id"],
+                "usuario_id": 1,
+                "items": [
+                    {"producto_id": self.hamburguesa["id"], "cantidad": 1}
+                ],
+            },
+        )
+        self.assertEqual(pedido.status_code, 201, pedido.text)
+
+        bolirana = self.crear_bolirana("Bolirana Individual Directo")
+        partida = self.iniciar_partida(
+            bolirana["id"],
+            [
+                {"tipo": "mesa", "mesa_id": individual["id"]},
+                {"tipo": "mesa", "mesa_id": rival["id"]},
+            ],
+        )
+        cliente = next(
+            p
+            for p in partida["partida"]["participantes"]
+            if p["mesa_id"] == individual["id"]
+        )
+        carga = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/pedidos",
+            json={
+                "usuario_id": 1,
+                "items": [{"producto_id": self.refresco["id"], "cantidad": 1}],
+            },
+        )
+        self.assertEqual(carga.status_code, 200, carga.text)
+        total = carga.json()["partida"]["total_bebidas"]
+        liquidar = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/finalizar",
+            json={"usuario_id": 1, "perdedores": [cliente["id"]]},
+        )
+        self.assertEqual(liquidar.status_code, 200, liquidar.text)
+
+        cuenta = self.client.get(
+            f"/api/cuentas/mesa/{individual['id']}"
+        ).json()
+        self.assertEqual(cuenta["mesa_tipo"], "individual")
+        self.assertEqual(len(cuenta["pedidos"]), 1)
+        self.assertAlmostEqual(
+            cuenta["total_general"],
+            self.hamburguesa["precio"],
+            places=2,
+        )
+        cargos = self.cargos_de_cuenta(cuenta)
+        self.assertEqual(len(cargos), 1)
+        self.assertEqual(cargos[0]["alias"], "Cliente Directo Bolirana")
+        self.assertEqual(
+            cargos[0]["producto_nombre"], f"Bolirana #{bolirana['id']}"
+        )
+        self.assertAlmostEqual(cargos[0]["subtotal"], total, places=2)
+        self.assertEqual(cargos[0]["detalle"], "Ronda completa: 1 Refresco")
+
+        cierre = self.client.post(
+            f"/api/cuentas/mesa/{individual['id']}/cerrar",
+            params={"forma_pago": "efectivo"},
+        )
+        self.assertEqual(cierre.status_code, 200, cierre.text)
+
+        tickets = self.client.get("/api/caja/tickets").json()["tickets"]
+        tickets_cliente = [
+            t
+            for t in tickets
+            if t["mesa"] == "Individual"
+            and t["alias"] == "Cliente Directo Bolirana"
+        ]
+        self.assertEqual(len(tickets_cliente), 2)
+        cargo_ticket = next(
+            t for t in tickets_cliente if any(i["es_cargo"] for i in t["items"])
+        )
+        self.assertAlmostEqual(cargo_ticket["total"], total, places=2)
+        self.assertEqual(
+            cargo_ticket["items"][0]["nombre"], f"Bolirana #{bolirana['id']}"
+        )
+
+        cierre_rival = self.client.post(
+            f"/api/cuentas/mesa/{rival['id']}/cerrar",
+            params={"forma_pago": "efectivo", "liberar_mesa": "true"},
+        )
+        self.assertEqual(cierre_rival.status_code, 200, cierre_rival.text)
+        eliminada = self.client.delete(
+            f"/api/boliranas/{bolirana['id']}", params={"usuario_id": 1}
+        )
+        self.assertEqual(eliminada.status_code, 200, eliminada.text)
+
+    def test_02k_configuracion_anterior_recuerda_participantes_y_equipos(self):
+        """La última partida finalizada alimenta la reutilización con un clic."""
+        self.client.put(
+            "/api/configuracion/modulos",
+            json={"usuario_id": 1, "modulo_bolirana": True},
+        )
+        mesa = self.crear_mesa(921)
+        self.ocupar_mesa(mesa["id"])
+        bolirana = self.crear_bolirana("Bolirana Memoria")
+
+        # Sin partidas finalizadas no hay configuración anterior.
+        inicial = self.client.get(
+            f"/api/boliranas/{bolirana['id']}/configuracion-anterior"
+        )
+        self.assertEqual(inicial.status_code, 200, inicial.text)
+        self.assertFalse(inicial.json()["disponible"])
+
+        participantes = [
+            {"tipo": "mesa", "mesa_id": mesa["id"], "equipo": "Equipo A"},
+            {
+                "tipo": "alias",
+                "alias": "Memoria Jugador",
+                "origen_tipo": "mesa",
+                "origen_mesa_id": mesa["id"],
+                "equipo": "Equipo B",
+            },
+        ]
+        partida = self.iniciar_partida(
+            bolirana["id"], participantes, modalidad="equipos"
+        )
+
+        # Sin bebidas el perdedor queda sin consumo y no crea división.
+        liquidar = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/finalizar",
+            json={"usuario_id": 1, "equipos_perdedores": ["Equipo B"]},
+        )
+        self.assertEqual(liquidar.status_code, 200, liquidar.text)
+        self.assertEqual(liquidar.json()["estado"], "disponible")
+
+        memoria = self.client.get(
+            f"/api/boliranas/{bolirana['id']}/configuracion-anterior"
+        ).json()
+        self.assertTrue(memoria["disponible"])
+        self.assertEqual(memoria["partida_id"], partida["partida"]["id"])
+        self.assertEqual(memoria["modalidad"], "equipos")
+        self.assertEqual(memoria["equipos"], ["Equipo A", "Equipo B"])
+        self.assertEqual(len(memoria["participantes"]), 2)
+        self.assertTrue(all(p["disponible"] for p in memoria["participantes"]))
+
+        jugador = next(
+            p for p in memoria["participantes"] if p["tipo"] == "alias"
+        )
+        self.assertEqual(jugador["alias"], "Memoria Jugador")
+        self.assertEqual(jugador["origen_tipo"], "mesa")
+        self.assertEqual(jugador["origen_mesa_id"], mesa["id"])
+        self.assertEqual(jugador["equipo"], "Equipo B")
+        self.assertIn("Mesa 921", jugador["etiqueta"])
+
+        # Si la cuenta se libera, la memoria sigue existiendo pero avisa que
+        # sus participantes no están disponibles ahora.
+        liberar = self.client.post(f"/api/mesas/{mesa['id']}/liberar")
+        self.assertEqual(liberar.status_code, 200, liberar.text)
+        memoria_libre = self.client.get(
+            f"/api/boliranas/{bolirana['id']}/configuracion-anterior"
+        ).json()
+        self.assertTrue(memoria_libre["disponible"])
+        self.assertTrue(
+            all(not p["disponible"] for p in memoria_libre["participantes"])
+        )
+        self.assertTrue(
+            any(
+                "libre" in (p["motivo"] or "")
+                for p in memoria_libre["participantes"]
+            )
+        )
+
+        # Al usarla en otra partida activa tampoco se ofrece reutilizar.
+        self.ocupar_mesa(mesa["id"])
+        self.iniciar_partida(
+            bolirana["id"], participantes, modalidad="equipos"
+        )
+        memoria_activa = self.client.get(
+            f"/api/boliranas/{bolirana['id']}/configuracion-anterior"
+        ).json()
+        self.assertEqual(
+            memoria_activa["partida_id"], partida["partida"]["id"]
+        )
+        self.assertTrue(
+            all(not p["disponible"] for p in memoria_activa["participantes"])
+        )
+        self.assertTrue(
+            any(
+                "otra partida activa" in (p["motivo"] or "")
+                for p in memoria_activa["participantes"]
+            )
+        )
+
+        # Limpieza: finalizar la segunda partida y liberar la mesa.
+        cierre = self.client.post(
+            f"/api/boliranas/{bolirana['id']}/finalizar",
+            json={"usuario_id": 1, "equipos_perdedores": ["Equipo B"]},
+        )
+        self.assertEqual(cierre.status_code, 200, cierre.text)
+        liberar = self.client.post(f"/api/mesas/{mesa['id']}/liberar")
+        self.assertEqual(liberar.status_code, 200, liberar.text)
         eliminada = self.client.delete(
             f"/api/boliranas/{bolirana['id']}", params={"usuario_id": 1}
         )
