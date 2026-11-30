@@ -45,3 +45,27 @@ export interface Bolirana {
   estado: "disponible" | "en_partida";
   partida?: PartidaBolirana | null;
 }
+
+/** Participante de la última partida finalizada, listo para reutilizar. */
+export interface ParticipanteConfigAnterior {
+  tipo: "mesa" | "barra" | "alias";
+  mesa_id?: number | null;
+  barra_numero?: number | null;
+  alias?: string | null;
+  origen_tipo?: "mesa" | "barra" | "individual" | null;
+  origen_mesa_id?: number | null;
+  origen_barra_numero?: number | null;
+  equipo?: string | null;
+  etiqueta: string;
+  disponible: boolean;
+  motivo?: string | null;
+}
+
+export interface ConfiguracionPartidaAnterior {
+  disponible: boolean;
+  partida_id?: number | null;
+  modalidad?: "directo" | "equipos" | null;
+  fecha_fin?: string | null;
+  equipos: string[];
+  participantes: ParticipanteConfigAnterior[];
+}

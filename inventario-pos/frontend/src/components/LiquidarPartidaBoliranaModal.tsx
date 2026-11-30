@@ -56,6 +56,20 @@ export default function LiquidarPartidaBoliranaModal({
   const total = Number(partida.total_bebidas) || 0;
   const cantidad = perdedores.length;
 
+  /**
+   * Cuenta de cliente que recibirá el cargo. El bartender no tiene que
+   * buscarla: el backend resuelve mesa, barra, individual o alias.
+   */
+  const destinoParticipante = (participante: ParticipanteBolirana) => {
+    if (participante.tipo === "alias") {
+      return `Cuenta de cliente: ${participante.alias || "Jugador"}`;
+    }
+    if (participante.tipo === "barra") {
+      return `Cuenta: Barra ${participante.barra_numero}`;
+    }
+    return `Cuenta: ${participante.etiqueta}`;
+  };
+
   const equipos = useMemo<EquipoPartida[]>(() => {
     const mapa = new Map<string, ParticipanteBolirana[]>();
     partida.participantes.forEach((participante) => {
@@ -116,6 +130,37 @@ export default function LiquidarPartidaBoliranaModal({
   const montoBase = cantidad
     ? Math.round((total / cantidad) * 100) / 100
     : 0;
+
+  // Cuentas de cliente distintas que se actualizarán al confirmar.
+  const cuentasDestino = useMemo(() => {
+    const claves = new Set<string>();
+    const afectados = esEquipos
+      ? equipos
+          .filter((equipo) => equiposPerdedores.includes(equipo.nombre))
+          .flatMap((equipo) => equipo.integrantes)
+      : partida.participantes.filter((p) => perdedores.includes(p.id));
+
+    afectados.forEach((participante) => {
+      if (participante.tipo === "alias") {
+        claves.add(
+          `alias:${(participante.alias || "").toLowerCase()}:${
+            participante.origen_tipo || ""
+          }:${participante.origen_mesa_id ?? participante.origen_barra_numero ?? ""}`
+        );
+      } else if (participante.tipo === "barra") {
+        claves.add(`barra:${participante.barra_numero}`);
+      } else {
+        claves.add(`mesa:${participante.mesa_id}`);
+      }
+    });
+    return claves.size;
+  }, [
+    esEquipos,
+    equipos,
+    equiposPerdedores,
+    partida.participantes,
+    perdedores,
+  ]);
 
   const alternarPerdedor = (id: number) => {
     setPerdedores((actual) =>
@@ -233,8 +278,8 @@ export default function LiquidarPartidaBoliranaModal({
             </h4>
             <p className="muted small">
               {esEquipos
-                ? "Marca uno o varios equipos. El total se divide entre los equipos perdedores y luego entre sus integrantes."
-                : "Marca uno o varios perdedores. El total se divide en partes iguales."}
+                ? "Marca uno o varios equipos. El sistema ubica la mesa, el alias y la división de cada integrante; el total se divide entre los equipos y luego entre sus integrantes."
+                : "Solo marca quién perdió. El sistema ubica su mesa, alias y división automáticamente; no necesitas buscar la cuenta."}
             </p>
 
             {esEquipos ? (
@@ -273,7 +318,12 @@ export default function LiquidarPartidaBoliranaModal({
                       <ul className="bolirana-equipo-integrantes">
                         {equipo.integrantes.map((participante) => (
                           <li key={participante.id}>
-                            <span>{participante.etiqueta}</span>
+                            <span className="bolirana-perdedor-info">
+                              <span>{participante.etiqueta}</span>
+                              <span className="bolirana-perdedor-destino">
+                                {destinoParticipante(participante)}
+                              </span>
+                            </span>
                             {seleccionado && (
                               <span>
                                 {formatearPrecio(montos[participante.id] || 0)}
@@ -299,7 +349,12 @@ export default function LiquidarPartidaBoliranaModal({
                       onChange={() => alternarPerdedor(participante.id)}
                       disabled={procesando}
                     />
-                    <span>{participante.etiqueta}</span>
+                    <span className="bolirana-perdedor-info">
+                      <span>{participante.etiqueta}</span>
+                      <span className="bolirana-perdedor-destino">
+                        {destinoParticipante(participante)}
+                      </span>
+                    </span>
                     {perdedores.includes(participante.id) && (
                       <strong>
                         {formatearPrecio(montos[participante.id] || 0)}
@@ -336,10 +391,24 @@ export default function LiquidarPartidaBoliranaModal({
               </div>
             )}
 
+            {cuentasDestino > 0 && (
+              <div className="bolirana-division-info bolirana-division-info--cuentas">
+                <span>
+                  <Icon nombre="info" size={13} /> Cuentas de cliente que se
+                  actualizarán
+                </span>
+                <strong>
+                  {cuentasDestino} cuenta{cuentasDestino === 1 ? "" : "s"}
+                </strong>
+              </div>
+            )}
+
             <p className="muted small">
-              Todas las partes se cargan a la cuenta de origen de cada
-              perdedor: mesa, barra o cliente individual. Los jugadores
-              vinculados a una misma cuenta aparecen como cargos separados.
+              Los cargos se suman a la Cuenta de Cliente de cada perdedor. Si
+              la cuenta ya existe y está impaga, el consumo se acumula; si ya
+              fue pagada, se abre una división nueva. Todo queda en el
+              historial, los tickets y el corte de caja como cualquier otro
+              producto.
             </p>
           </section>
         </div>

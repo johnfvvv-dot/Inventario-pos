@@ -29,6 +29,7 @@ from app.models import (
     Division,
     Mesa,
     Participante,
+    ParticipanteCargo,
     ParticipanteItem,
     Pedido,
     PedidoItem,
@@ -123,6 +124,20 @@ def _participante_out(participante: Participante) -> ParticipanteOut:
         )
         for item in participante.items
     ]
+    items.extend(
+        ParticipanteItemOut(
+            id=cargo.id,
+            producto_id=None,
+            producto_nombre=cargo.concepto,
+            cantidad=1,
+            precio_unitario=cargo.monto,
+            subtotal=cargo.monto,
+            participante_cargo_id=cargo.id,
+            detalle=cargo.detalle,
+            es_cargo=True,
+        )
+        for cargo in participante.cargos
+    )
     return ParticipanteOut(
         id=participante.id,
         alias=participante.alias,
@@ -132,6 +147,40 @@ def _participante_out(participante: Participante) -> ParticipanteOut:
         fecha_pago=participante.fecha_pago,
         items=items,
     )
+
+
+def _lineas_cuenta_participante(participante: Participante) -> List[LineaCuenta]:
+    """Líneas visibles de una cuenta de cliente: productos y cargos."""
+    lineas = [
+        LineaCuenta(
+            producto_id=item.producto_id,
+            producto_nombre=item.producto.nombre if item.producto else "Desconocido",
+            cantidad=item.cantidad,
+            precio_unitario=item.precio_unitario,
+            subtotal=item.subtotal,
+            alias=participante.alias,
+            participante_id=participante.id,
+            participante_item_id=item.id,
+            pedido_id=item.pedido_id,
+        )
+        for item in participante.items
+    ]
+    lineas.extend(
+        LineaCuenta(
+            producto_id=None,
+            producto_nombre=cargo.concepto,
+            cantidad=1,
+            precio_unitario=cargo.monto,
+            subtotal=cargo.monto,
+            alias=participante.alias,
+            participante_id=participante.id,
+            participante_cargo_id=cargo.id,
+            detalle=cargo.detalle,
+            es_cargo=True,
+        )
+        for cargo in participante.cargos
+    )
+    return lineas
 
 
 def _division_out(division: Division) -> DivisionOut:
@@ -150,9 +199,10 @@ def _cargar_divisiones(db: Session, mesa_id: int) -> List[Division]:
         db.query(Division)
         .options(
             joinedload(Division.mesa),
-            joinedload(Division.participantes).joinedload(Participante.items).joinedload(
-                ParticipanteItem.producto
-            ),
+            joinedload(Division.participantes)
+            .joinedload(Participante.items)
+            .joinedload(ParticipanteItem.producto),
+            joinedload(Division.participantes).joinedload(Participante.cargos),
         )
         .filter(Division.mesa_id == mesa_id)
         .order_by(Division.id.desc())
@@ -164,9 +214,10 @@ def _cargar_division(db: Session, division_id: int) -> Optional[Division]:
     return (
         db.query(Division)
         .options(
-            joinedload(Division.participantes).joinedload(Participante.items).joinedload(
-                ParticipanteItem.producto
-            )
+            joinedload(Division.participantes)
+            .joinedload(Participante.items)
+            .joinedload(ParticipanteItem.producto),
+            joinedload(Division.participantes).joinedload(Participante.cargos),
         )
         .filter(Division.id == division_id)
         .first()
@@ -327,22 +378,7 @@ def consultar_cuenta(mesa_id: int, db: Session = Depends(get_db)):
                         pagado=bool(p.pagado),
                         forma_pago=p.forma_pago,
                         fecha_pago=p.fecha_pago,
-                        items=[
-                            LineaCuenta(
-                                producto_id=item.producto_id,
-                                producto_nombre=item.producto.nombre
-                                if item.producto
-                                else "Desconocido",
-                                cantidad=item.cantidad,
-                                precio_unitario=item.precio_unitario,
-                                subtotal=item.subtotal,
-                                alias=p.alias,
-                                participante_id=p.id,
-                                participante_item_id=item.id,
-                                pedido_id=item.pedido_id,
-                            )
-                            for item in p.items
-                        ],
+                        items=_lineas_cuenta_participante(p),
                     )
                     for p in d.participantes
                 ],
@@ -429,22 +465,7 @@ def cuenta_barra(numero_barra: int, db: Session = Depends(get_db)):
                         pagado=bool(pp.pagado),
                         forma_pago=pp.forma_pago,
                         fecha_pago=pp.fecha_pago,
-                        items=[
-                            LineaCuenta(
-                                producto_id=item.producto_id,
-                                producto_nombre=item.producto.nombre
-                                if item.producto
-                                else "Desconocido",
-                                cantidad=item.cantidad,
-                                precio_unitario=item.precio_unitario,
-                                subtotal=item.subtotal,
-                                alias=pp.alias,
-                                participante_id=pp.id,
-                                participante_item_id=item.id,
-                                pedido_id=item.pedido_id,
-                            )
-                            for item in pp.items
-                        ],
+                        items=_lineas_cuenta_participante(pp),
                     )
                     for pp in d.participantes
                 ],
@@ -927,9 +948,10 @@ def dividir_cuenta(datos: DivisionCreate, db: Session = Depends(get_db)):
     division = (
         db.query(Division)
         .options(
-            joinedload(Division.participantes).joinedload(Participante.items).joinedload(
-                ParticipanteItem.producto
-            )
+            joinedload(Division.participantes)
+            .joinedload(Participante.items)
+            .joinedload(ParticipanteItem.producto),
+            joinedload(Division.participantes).joinedload(Participante.cargos),
         )
         .filter(Division.id == division.id)
         .first()
@@ -955,6 +977,7 @@ def pagar_participante(
         db.query(Participante)
         .options(
             joinedload(Participante.items).joinedload(ParticipanteItem.producto),
+            joinedload(Participante.cargos),
             joinedload(Participante.division).joinedload(Division.mesa),
         )
         .filter(Participante.id == participante_id)
@@ -1000,7 +1023,10 @@ def pagar_participante(
 
     participante = (
         db.query(Participante)
-        .options(joinedload(Participante.items).joinedload(ParticipanteItem.producto))
+        .options(
+            joinedload(Participante.items).joinedload(ParticipanteItem.producto),
+            joinedload(Participante.cargos),
+        )
         .filter(Participante.id == participante_id)
         .first()
     )
@@ -1020,9 +1046,10 @@ def pagar_division(
     division = (
         db.query(Division)
         .options(
-            joinedload(Division.participantes).joinedload(Participante.items).joinedload(
-                ParticipanteItem.producto
-            ),
+            joinedload(Division.participantes)
+            .joinedload(Participante.items)
+            .joinedload(ParticipanteItem.producto),
+            joinedload(Division.participantes).joinedload(Participante.cargos),
             joinedload(Division.mesa),
         )
         .filter(Division.id == division_id)
@@ -1064,9 +1091,10 @@ def pagar_division(
     division = (
         db.query(Division)
         .options(
-            joinedload(Division.participantes).joinedload(Participante.items).joinedload(
-                ParticipanteItem.producto
-            )
+            joinedload(Division.participantes)
+            .joinedload(Participante.items)
+            .joinedload(ParticipanteItem.producto),
+            joinedload(Division.participantes).joinedload(Participante.cargos),
         )
         .filter(Division.id == division_id)
         .first()
@@ -1273,8 +1301,15 @@ def ajustar_linea_alias(
         .filter(ParticipanteItem.participante_id == participante.id)
         .count()
     )
+    # Un cliente puede quedar sin productos pero conservar un cargo de
+    # Bolirana: su cuenta sigue existiendo hasta que se cobre.
+    cargos_alias = (
+        db.query(ParticipanteCargo)
+        .filter(ParticipanteCargo.participante_id == participante.id)
+        .count()
+    )
 
-    eliminado = restantes_alias == 0
+    eliminado = restantes_alias == 0 and cargos_alias == 0
     division_id_out: Optional[int] = division.id
     total_division = 0.0
     if eliminado:

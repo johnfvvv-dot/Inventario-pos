@@ -1114,6 +1114,14 @@ select:focus {
   padding-left: 0.8rem;
 }
 
+.cuenta-linea--cargo {
+  border-left: 2px solid var(--warning, #f59e0b);
+  padding-left: 0.55rem;
+  margin: 0.15rem 0;
+  background: rgba(245, 158, 11, 0.05);
+  border-radius: 0 6px 6px 0;
+}
+
 .cuenta-linea-texto {
   display: flex;
   flex-direction: column;
@@ -1757,6 +1765,14 @@ select:focus {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.15rem 0;
+}
+
+.linea-pedido--cargo {
+  border-left: 2px solid var(--warning, #f59e0b);
+  padding-left: 0.55rem;
+  margin: 0.15rem 0;
+  background: rgba(245, 158, 11, 0.05);
+  border-radius: 0 6px 6px 0;
 }
 
 .linea-acciones {
@@ -4576,6 +4592,46 @@ tbody tr:last-child td {
   line-height: 1.35;
 }
 
+.historial-consumo {
+  display: block;
+}
+
+.historial-consumo > summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.historial-consumo > summary::-webkit-details-marker {
+  display: none;
+}
+
+.historial-consumo-titulo {
+  display: block;
+}
+
+.historial-consumo-flecha {
+  margin-left: 0.25rem;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+
+.historial-consumo[open] .historial-consumo-flecha {
+  transform: rotate(0deg);
+}
+
+.historial-consumo-completo {
+  display: block;
+  margin-top: 0.15rem;
+  padding-left: 0.35rem;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  white-space: pre-line;
+}
+
 .historial-total {
   text-align: right;
   white-space: nowrap;
@@ -5822,7 +5878,372 @@ tbody tr:last-child td {
   font-size: 0.9rem;
 }
 
+.bolirana-division-info--cuentas {
+  align-items: center;
+}
+
+.bolirana-division-info--cuentas > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* Reutilización de la partida anterior */
+
+.bolirana-reuso {
+  margin: 0 0 1rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid #fdba74;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fffbf7 0%, #fff7ed 100%);
+}
+
+.bolirana-reuso--aplicado {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.bolirana-reuso--descartado {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem;
+  border-style: dashed;
+  background: #fffbf7;
+  color: #9a3412;
+  font-size: 0.82rem;
+}
+
+.bolirana-reuso--descartado > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bolirana-reuso-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.bolirana-reuso-head p {
+  margin: 0.15rem 0 0;
+}
+
+.bolirana-reuso-icono {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.bolirana-reuso--aplicado .bolirana-reuso-icono {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.bolirana-reuso-resumen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0.65rem 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px dashed #fed7aa;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.bolirana-reuso-equipo {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+}
+
+.bolirana-reuso-equipo > strong {
+  color: #9a3412;
+}
+
+.bolirana-reuso-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.bolirana-reuso-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid #fed7aa;
+  border-radius: 999px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 0.76rem;
+}
+
+.bolirana-reuso-chip.no-disponible {
+  border-color: var(--border);
+  background: #f8fafc;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.bolirana-reuso-aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0 0 0.65rem;
+  color: #b45309;
+  font-size: 0.8rem;
+}
+
+.bolirana-reuso-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.bolirana-reuso--aplicado .bolirana-reuso-acciones {
+  margin-top: 0.6rem;
+}
+
+/* Cuentas y jugadores dentro del modal de inicio */
+
+.bolirana-opcion--cuenta {
+  cursor: default;
+}
+
+.bolirana-opcion--cuenta.bolirana-opcion--activa {
+  border-color: #f97316;
+  background: #fff7ed;
+}
+
+.bolirana-opcion-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.bolirana-opcion-check span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bolirana-opcion-conteo {
+  flex-shrink: 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #9a3412;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.bolirana-opcion-boton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid #fed7aa;
+  border-radius: 7px;
+  background: #fff;
+  color: #c2410c;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bolirana-opcion-boton:hover {
+  background: #fff7ed;
+}
+
+.bolirana-opcion-boton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.bolirana-participantes-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.55rem;
+}
+
+.bolirana-cuenta-card {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.bolirana-cuenta-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.bolirana-cuenta-card-titulo {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.bolirana-cuenta-card-titulo strong {
+  color: #9a3412;
+}
+
+.bolirana-cuenta-card-tipo {
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.bolirana-cuenta-card-tipo.es-directa {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.bolirana-cuenta-card-acciones {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bolirana-cuenta-card-acciones select,
+.bolirana-jugador-fila select {
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.bolirana-cuenta-jugadores {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border);
+}
+
+.bolirana-jugador-fila {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.25rem 0.4rem;
+  border-radius: 7px;
+  background: #fffbf7;
+  font-size: 0.84rem;
+}
+
+.bolirana-jugador-nombre {
+  font-weight: 700;
+  color: #7c2d12;
+}
+
+.bolirana-jugador-destino {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.bolirana-cuenta-agregar {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+}
+
+.bolirana-cuenta-agregar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+.bolirana-cuenta-agregar .btn-secondary {
+  flex-shrink: 0;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+/* Destino automático en la liquidación */
+
+.bolirana-perdedor-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 0;
+}
+
+.bolirana-perdedor-destino {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.bolirana-equipo-integrantes .bolirana-perdedor-info {
+  flex: 1 1 auto;
+}
+
+.bolirana-equipo-integrantes
+  li
+  .bolirana-perdedor-info
+  span.bolirana-perdedor-destino {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 @media (max-width: 760px) {
+  .bolirana-reuso-acciones .btn-primary,
+  .bolirana-reuso-acciones .btn-secondary {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .bolirana-cuenta-card-head,
+  .bolirana-jugador-fila {
+    align-items: flex-start;
+  }
+
+  .bolirana-cuenta-agregar {
+    flex-wrap: wrap;
+  }
+
+  .bolirana-cuenta-agregar .btn-secondary {
+    width: 100%;
+    justify-content: center;
+  }
   .bolirana-modal-grid,
   .bolirana-liquidacion-grid {
     grid-template-columns: 1fr;

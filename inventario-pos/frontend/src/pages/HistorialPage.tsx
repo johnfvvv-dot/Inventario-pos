@@ -28,6 +28,7 @@ interface PedidoHistorial {
   usuario_nombre: string;
   usuario_cierre_nombre?: string;
   alias?: string | null;
+  concepto?: string | null;
   concepto_detalle?: string | null;
   productos: string[];
 }
@@ -113,6 +114,161 @@ const detallePagoMixto = (p: PedidoHistorial): string => {
 /** Un pedido es mixto si el backend lo marca o si trae dos pagos. */
 const pedidoEsMixto = (p: PedidoHistorial): boolean =>
   esPagoMixto(p.forma_pago) || (p.pagos?.length ?? 0) > 1;
+
+/** Consumo compartido de Bolirana ya compactado para la tabla. */
+interface ConsumoCompartido {
+  titulo: string;
+  detalle: string | null;
+  completo: string;
+}
+
+/**
+ * Título compacto del cargo: "Bolirana #1 | Fabio | Equipo B".
+ * Acepta el formato actual ("Bolirana #1 · Fabio (Equipo B)") y el legacy
+ * ("Consumo Bolirana # 1 (Partida) — Fabio · Equipo B (Equipo perdedor)").
+ */
+const tituloCompactoBolirana = (titulo: string): string | null => {
+  const coincidencia = titulo
+    .trim()
+    .match(/^(?:Consumo\s+)?Bolirana\s*#\s*(\d+)\b(.*)$/i);
+  if (!coincidencia) return null;
+
+  const numero = coincidencia[1];
+  let resto = (coincidencia[2] || "")
+    .replace(/^[\s·|—–-]+/, "")
+    .replace(/\(\s*partida\s*\)/gi, "")
+    .replace(/\(\s*equipo\s+(?:perdedor|ganador|empate)\s*\)/gi, "")
+    .replace(/\s*[—–-]\s*equipo\s+(?:perdedor|ganador|empate)\s*$/gi, "")
+    .trim();
+
+  let jugador = "";
+  let equipo = "";
+  const equipoParentesis = resto.match(/\(([^)]*)\)/);
+  if (equipoParentesis) {
+    // El equipo puede venir entre paréntesis: "Fabio (Equipo B)" o "Ana (Azules)".
+    equipo = equipoParentesis[1].trim();
+    jugador = resto.replace(equipoParentesis[0], " ").trim();
+  } else {
+    const partes = resto
+      .split(/\s*[·|—–]\s*/)
+      .map((parte) => parte.trim())
+      .filter(Boolean);
+    if (partes.length === 1) {
+      if (/^equipo\b/i.test(partes[0])) equipo = partes[0];
+      else jugador = partes[0];
+    } else if (partes.length > 1) {
+      // En el formato legacy el equipo va al final: "Fabio · Equipo B".
+      equipo = partes[partes.length - 1];
+      jugador = partes.slice(0, -1).join(" y ");
+    }
+  }
+
+  const piezas = [`Bolirana #${numero}`];
+  if (jugador) piezas.push(jugador);
+  if (equipo) piezas.push(equipo);
+  return piezas.join(" | ");
+};
+
+/** Acorta el nombre solo en la línea visible; el detalle completo conserva el original. */
+const nombreProductoCompacto = (nombre: string): string => {
+  const sinMedida = nombre
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cc|l|lt|litros?|g|gr|kg|oz)\b\.?/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!sinMedida) return nombre;
+  const palabras = sinMedida.split(" ");
+  if (palabras.length >= 3) {
+    // "Clud Colombia Roja" -> "Clud Roja"; conserva la primera y la última.
+    return `${palabras[0]} ${palabras[palabras.length - 1]}`;
+  }
+  return sinMedida;
+};
+
+/** Convierte "2 × Aguila 350ml" o "2 Aguila 350ml" en "Aguila x2". */
+const productoCompacto = (parte: string): string => {
+  const limpio = parte.trim();
+  if (!limpio) return "";
+  const coincidencia =
+    limpio.match(/^(\d+)\s*(?:×|x)\s*(.+)$/i) ||
+    limpio.match(/^(\d+)\s+(.+)$/);
+  if (!coincidencia) return limpio;
+  const cantidad = Number(coincidencia[1]);
+  const nombre = coincidencia[2].trim();
+  if (!Number.isFinite(cantidad) || cantidad <= 0 || !nombre) return limpio;
+  return `${nombreProductoCompacto(nombre)} x${cantidad}`;
+};
+
+/**
+ * Sub-línea compacta: "½ Consumo: Aguila x2 · Poker x2".
+ * Acepta "½ de: ...", "Ronda completa: ..." y el legacy "Mitad de (...)".
+ */
+const detalleCompactoBolirana = (
+  detalle: string
+): { etiqueta: string; productos: string } | null => {
+  let resto = detalle.trim();
+  if (!resto) return null;
+
+  let etiqueta = "";
+  const fraccion = resto.match(/^(½|\d+\s*\/\s*\d+)\s*(?:de)?\s*:\s*/i);
+  if (fraccion) {
+    etiqueta = `${fraccion[1].replace(/\s+/g, "")} Consumo:`;
+    resto = resto.slice(fraccion[0].length);
+  } else if (/^mitad\s+de\s*:?\s*/i.test(resto)) {
+    etiqueta = "½ Consumo:";
+    resto = resto.replace(/^mitad\s+de\s*:?\s*/i, "");
+  } else if (/^ronda\s+completa\s*:?\s*/i.test(resto)) {
+    etiqueta = "Consumo completo:";
+    resto = resto.replace(/^ronda\s+completa\s*:?\s*/i, "");
+  } else if (/^consumo\s+completo\s*:?\s*/i.test(resto)) {
+    etiqueta = "Consumo completo:";
+    resto = resto.replace(/^consumo\s+completo\s*:?\s*/i, "");
+  } else {
+    return null;
+  }
+
+  resto = resto.trim().replace(/^\((.*)\)$/, "$1").trim();
+  if (!resto) return null;
+
+  const partes = resto.includes("·")
+    ? resto.split(/\s*·\s*/)
+    : resto.split(/\s*,\s*/);
+  const productos = partes
+    .map(productoCompacto)
+    .filter(Boolean)
+    .join(" · ");
+  if (!productos) return null;
+
+  return { etiqueta, productos };
+};
+
+/**
+ * Detecta un cargo de Bolirana y devuelve el texto compacto. El detalle
+ * completo original queda en `completo` para el tooltip y el desplegable.
+ */
+const compactarConsumoBolirana = (
+  p: PedidoHistorial
+): ConsumoCompartido | null => {
+  const tituloOriginal = (
+    p.concepto ||
+    (p.productos.length === 1 ? p.productos[0] : "") ||
+    ""
+  ).trim();
+  const titulo = tituloCompactoBolirana(tituloOriginal);
+  if (!titulo) return null;
+
+  const detalleOriginal = (p.concepto_detalle || "").trim();
+  const detalle = detalleOriginal
+    ? detalleCompactoBolirana(detalleOriginal)
+    : null;
+
+  return {
+    titulo,
+    detalle: detalle
+      ? `${detalle.etiqueta} ${detalle.productos}`
+      : detalleOriginal || null,
+    completo: [tituloOriginal, detalleOriginal].filter(Boolean).join("\n"),
+  };
+};
 
 export default function HistorialPage() {
   const [items, setItems] = useState<PedidoHistorial[]>([]);
@@ -397,6 +553,7 @@ export default function HistorialPage() {
             <tbody>
               {items.map((p) => {
                 const mixto = pedidoEsMixto(p);
+                const consumo = compactarConsumoBolirana(p);
                 return (
                   <tr key={p.id}>
                     <td>{p.id}</td>
@@ -422,11 +579,36 @@ export default function HistorialPage() {
                       </span>
                     </td>
                     <td className="muted small historial-productos">
-                      {p.productos.join(", ")}
-                      {p.concepto_detalle && (
-                        <span className="historial-detalle">
-                          {p.concepto_detalle}
-                        </span>
+                      {consumo ? (
+                        <details className="historial-consumo">
+                          <summary title={consumo.completo}>
+                            <span className="historial-consumo-titulo">
+                              {consumo.titulo}
+                              <Icon
+                                nombre="chevron"
+                                size={12}
+                                className="historial-consumo-flecha"
+                              />
+                            </span>
+                            {consumo.detalle && (
+                              <span className="historial-detalle">
+                                {consumo.detalle}
+                              </span>
+                            )}
+                          </summary>
+                          <span className="historial-consumo-completo">
+                            {consumo.completo}
+                          </span>
+                        </details>
+                      ) : (
+                        <>
+                          {p.productos.join(", ")}
+                          {p.concepto_detalle && (
+                            <span className="historial-detalle">
+                              {p.concepto_detalle}
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="historial-total">

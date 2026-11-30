@@ -57,12 +57,15 @@ interface ItemCarrito {
 
 interface LineaItem {
   id?: number;
-  producto_id?: number;
+  producto_id?: number | null;
   producto_nombre: string;
   cantidad: number;
   subtotal: number;
   participante_item_id?: number | null;
   pedido_id?: number | null;
+  participante_cargo_id?: number | null;
+  detalle?: string | null;
+  es_cargo?: boolean;
 }
 
 interface Pedido {
@@ -1240,7 +1243,7 @@ export default function PedidoMesaPage() {
                       )}
                     </h4>
                     <span className="muted small">
-                      {cliente.items.length} producto(s)
+                      {cliente.items.length} línea(s)
                     </span>
                   </div>
                   <strong>{formatearPrecio(cliente.subtotal)}</strong>
@@ -1257,24 +1260,37 @@ export default function PedidoMesaPage() {
 
                 {cliente.items.length === 0 ? (
                   <p className="muted small">
-                    Sin productos en esta cuenta de cliente.
+                    Sin productos ni cargos en esta cuenta de cliente.
                   </p>
                 ) : (
                   cliente.items.map((item, indice) => (
                     <div
-                      className="linea-pedido"
+                      className={
+                        item.es_cargo
+                          ? "linea-pedido linea-pedido--cargo"
+                          : "linea-pedido"
+                      }
                       key={
                         item.participante_item_id ??
+                        item.participante_cargo_id ??
                         `${cliente.id}-${
                           item.producto_id ?? indice
                         }-${indice}`
                       }
                     >
                       <span>
-                        {item.cantidad} × {item.producto_nombre}{" "}
+                        {item.es_cargo
+                          ? item.producto_nombre
+                          : `${item.cantidad} × ${item.producto_nombre}`}{" "}
                         <span className="muted small">
                           · {formatearPrecio(item.subtotal)}
                         </span>
+                        {item.detalle && (
+                          <span className="muted small">
+                            {" "}
+                            · {item.detalle}
+                          </span>
+                        )}
                       </span>
                       {puedeEditar &&
                         !cliente.pagado &&
