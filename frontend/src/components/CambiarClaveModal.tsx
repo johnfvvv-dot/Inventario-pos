@@ -36,7 +36,7 @@ export default function CambiarClaveModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={onCancelar}>
+    <div className="modal-overlay">
       <div className="modal-box modal-confirm" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>

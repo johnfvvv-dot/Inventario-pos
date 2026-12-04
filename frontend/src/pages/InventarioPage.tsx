@@ -71,6 +71,8 @@ export default function InventarioPage() {
   const [mostrarCategorias, setMostrarCategorias] = useState(false);
   const [editando, setEditando] = useState<Producto | null>(null);
   const [porEliminar, setPorEliminar] = useState<Producto | null>(null);
+  const [categoriaPorEliminar, setCategoriaPorEliminar] =
+    useState<Categoria | null>(null);
   const [nuevoProducto, setNuevoProducto] = useState({
     nombre: "",
     descripcion: "",
@@ -249,10 +251,10 @@ export default function InventarioPage() {
   };
 
   const eliminarCategoria = async (id: number) => {
-    if (!window.confirm("¿Eliminar la categoría? Los productos quedan sin categoría.")) return;
     try {
       await api.eliminarCategoria(id);
       await Promise.all([cargarCategorias(), cargar()]);
+      setCategoriaPorEliminar(null);
     } catch (err: any) {
       setError(err.message);
     }
@@ -545,7 +547,7 @@ export default function InventarioPage() {
 
       {/* Formulario */}
       {mostrarForm && (
-        <div className="modal-overlay" onClick={() => setMostrarForm(false)}>
+        <div className="modal-overlay">
           <div className="modal-box modal-producto" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h3>{editando ? `Editar: ${editando.nombre}` : "Nuevo producto"}</h3>
@@ -668,7 +670,7 @@ export default function InventarioPage() {
 
       {/* Categorías */}
       {mostrarCategorias && (
-        <div className="modal-overlay" onClick={() => setMostrarCategorias(false)}>
+        <div className="modal-overlay">
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h3>Categorías</h3>
@@ -714,7 +716,10 @@ export default function InventarioPage() {
                         <button
                           className="btn-icon danger"
                           title="Eliminar"
-                          onClick={() => eliminarCategoria(c.id)}
+                          onClick={() => {
+                            setError(null);
+                            setCategoriaPorEliminar(c);
+                          }}
                         >
                           <Icon nombre="eliminar" size={15} />
                         </button>
@@ -733,6 +738,18 @@ export default function InventarioPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {categoriaPorEliminar && (
+        <ConfirmModal
+          titulo="Eliminar categoría"
+          mensaje={`¿Eliminar la categoría "${categoriaPorEliminar.nombre}"? Los productos quedarán sin categoría.`}
+          aceptar="Aceptar"
+          cancelar="Cancelar"
+          onConfirmar={() => eliminarCategoria(categoriaPorEliminar.id)}
+          onCancelar={() => setCategoriaPorEliminar(null)}
+          error={error}
+        />
       )}
     </div>
   );

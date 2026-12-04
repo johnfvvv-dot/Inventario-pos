@@ -65,12 +65,7 @@ export default function AvisoTurnoModal({
   };
 
   return (
-    <div
-      className="modal-overlay"
-      onClick={() => {
-        if (!procesando) onCancelar();
-      }}
-    >
+    <div className="modal-overlay">
       <form
         className="modal-box modal-apertura-turno"
         onClick={(evento) => evento.stopPropagation()}

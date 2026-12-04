@@ -43,7 +43,7 @@ export default function CobroModal({
   const [formaPago, setFormaPago] = useState("efectivo");
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay">
       <div
         className={`modal-box modal-cobro${
           confirmarLiberar ? " modal-cobro--total" : ""

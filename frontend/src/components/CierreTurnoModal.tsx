@@ -3,7 +3,7 @@
  * Muestra el monto final, permite registrar observaciones y confirmar el cierre.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { formatearPrecio } from "../utils/format";
 import Icon from "./Icon";
 
@@ -24,23 +24,8 @@ export default function CierreTurnoModal({
 }: Props) {
   const [observaciones, setObservaciones] = useState("");
 
-  useEffect(() => {
-    const alPresionarTecla = (evento: KeyboardEvent) => {
-      if (evento.key === "Escape" && !procesando) {
-        onCancelar();
-      }
-    };
-    window.addEventListener("keydown", alPresionarTecla);
-    return () => window.removeEventListener("keydown", alPresionarTecla);
-  }, [onCancelar, procesando]);
-
   return (
-    <div
-      className="modal-overlay"
-      onClick={() => {
-        if (!procesando) onCancelar();
-      }}
-    >
+    <div className="modal-overlay">
       <div
         className="modal-box modal-cierre-turno"
         onClick={(e) => e.stopPropagation()}

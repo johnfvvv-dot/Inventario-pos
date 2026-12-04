@@ -229,11 +229,6 @@ export default function TicketsModal({ turnoId, onCerrar }: Props) {
 
   useEffect(() => {
     const alPresionarTecla = (evento: KeyboardEvent) => {
-      if (evento.key === "Escape") {
-        onCerrar();
-        return;
-      }
-
       if (evento.key === "ArrowLeft") {
         setIndiceActual((indice) => Math.max(0, indice - 1));
       } else if (evento.key === "ArrowRight") {
@@ -246,7 +241,7 @@ export default function TicketsModal({ turnoId, onCerrar }: Props) {
 
     window.addEventListener("keydown", alPresionarTecla);
     return () => window.removeEventListener("keydown", alPresionarTecla);
-  }, [datos, onCerrar]);
+  }, [datos]);
 
   const totalTickets = datos?.tickets.length ?? 0;
   const esPrimero = indiceActual === 0;
@@ -287,7 +282,7 @@ export default function TicketsModal({ turnoId, onCerrar }: Props) {
   };
 
   return (
-    <div className="modal-overlay" onClick={onCerrar}>
+    <div className="modal-overlay">
       <div
         className="modal-box modal-xl tickets-modal"
         onClick={(evento) => evento.stopPropagation()}

@@ -155,7 +155,7 @@ export default function CobroParaLlevarModal({
   const validacion = mensajeValidacion();
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay">
       <div
         className="modal-box modal-xl modal-para-llevar"
         onClick={(e) => e.stopPropagation()}

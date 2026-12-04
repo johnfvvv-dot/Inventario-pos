@@ -53,10 +53,7 @@ export default function CrearAliasModal({
   };
 
   return (
-    <div
-      className="modal-overlay"
-      onClick={procesando ? undefined : onClose}
-    >
+    <div className="modal-overlay">
       <form
         className="modal-box modal-confirm modal-alias"
         onClick={(e) => e.stopPropagation()}
