@@ -15,6 +15,7 @@ interface Usuario {
   activo: boolean;
   ingreso_stock: boolean;
   editar_cantidades: boolean;
+  mostrar_ganancias: boolean;
   creado_en: string;
 }
 
@@ -114,6 +115,24 @@ export default function UsuariosPage() {
       setMensaje(
         `Edición de pedidos de "${u.alias}" ${
           u.editar_cantidades ? "deshabilitada" : "habilitada"
+        }`
+      );
+      await cargar();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  /** Habilita o deshabilita la visualización de ganancias del Bartender. */
+  const alternarMostrarGanancias = async (u: Usuario) => {
+    if (u.rol !== "bartender") return;
+    try {
+      await api.updateUsuario(u.id, {
+        mostrar_ganancias: !u.mostrar_ganancias,
+      });
+      setMensaje(
+        `Información de ganancias de "${u.alias}" ${
+          u.mostrar_ganancias ? "deshabilitada" : "habilitada"
         }`
       );
       await cargar();
@@ -241,10 +260,11 @@ export default function UsuariosPage() {
               Usuarios registrados
             </h3>
             <p className="muted small">
-              El ingreso de stock y la edición de pedidos están desactivados por
-              defecto para los Bartenders. Habilitalos por usuario cuando los
-              necesiten; el cambio se refleja en su sesión sin recargar la
-              página. El Administrador siempre puede editar pedidos.
+              El ingreso de stock, la edición de pedidos y la información de
+              ganancias están desactivados por defecto para los Bartenders.
+              Habilitalos por usuario cuando los necesiten; el cambio se refleja
+              en su sesión sin recargar la página. El Administrador siempre
+              puede editar pedidos y ver la información financiera.
             </p>
           </div>
           <span className="badge badge-neutral">
@@ -259,6 +279,7 @@ export default function UsuariosPage() {
                 <th>Rol</th>
                 <th>Ingreso de Stock</th>
                 <th>Edición de pedidos</th>
+                <th>Ganancias</th>
                 <th>Estado</th>
                 <th>Creado</th>
                 <th>Acciones</th>
@@ -361,6 +382,41 @@ export default function UsuariosPage() {
                     )}
                   </td>
                   <td>
+                    {u.rol === "bartender" ? (
+                      <button
+                        type="button"
+                        className={`permiso-stock${
+                          u.mostrar_ganancias ? " activo" : ""
+                        }`}
+                        role="switch"
+                        aria-checked={u.mostrar_ganancias}
+                        aria-label={`Mostrar ganancias para ${u.alias}`}
+                        title={
+                          u.mostrar_ganancias
+                            ? "Ocultar la información de ganancias"
+                            : "Mostrar la información de ganancias"
+                        }
+                        onClick={() => alternarMostrarGanancias(u)}
+                      >
+                        <span
+                          className={`toggle${
+                            u.mostrar_ganancias ? " activo" : ""
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <span className="toggle-bola" />
+                        </span>
+                        <span>
+                          {u.mostrar_ganancias ? "Habilitado" : "Oculto"}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="badge badge-success">
+                        Siempre activo
+                      </span>
+                    )}
+                  </td>
+                  <td>
                     <span
                       className={u.activo ? "badge badge-success" : "badge badge-danger"}
                     >
@@ -400,7 +456,7 @@ export default function UsuariosPage() {
               ))}
               {usuarios.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="empty-state">
+                  <td colSpan={8} className="empty-state">
                     No hay usuarios registrados.
                   </td>
                 </tr>
@@ -485,6 +541,10 @@ export default function UsuariosPage() {
               </li>
               <li>
                 <Icon nombre="check" size={14} />
+                Información financiera: ganancias, costos y márgenes
+              </li>
+              <li>
+                <Icon nombre="check" size={14} />
                 Creación y gestión de usuarios
               </li>
             </ul>
@@ -517,6 +577,11 @@ export default function UsuariosPage() {
               <li>
                 <Icon nombre="check" size={14} />
                 Corte de caja
+              </li>
+              <li className="permisos-item--no">
+                <Icon nombre="cerrar" size={14} />
+                Mostrar información de ganancias desactivado por defecto; el
+                Administrador puede habilitarlo por usuario en la tabla
               </li>
               <li className="permisos-item--no">
                 <Icon nombre="cerrar" size={14} />

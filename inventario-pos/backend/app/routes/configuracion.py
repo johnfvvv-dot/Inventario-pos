@@ -4,11 +4,14 @@ El nombre oficial del sistema sigue siendo "Inventario POS". Esta
 configuración solo cambia lo que se muestra en la cabecera y en los tickets.
 """
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import ConfiguracionNegocio, Usuario
+from app.permisos import exigir_admin, id_solicitante
 from app.schemas import (
     ConfiguracionModulosIn,
     ConfiguracionNegocioIn,
@@ -53,9 +56,12 @@ def obtener_configuracion(db: Session = Depends(get_db)):
 
 @router.put("/", response_model=ConfiguracionNegocioOut)
 def actualizar_configuracion(
-    datos: ConfiguracionNegocioIn, db: Session = Depends(get_db)
+    datos: ConfiguracionNegocioIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
     """Guarda el nombre del negocio y un logotipo cuadrado opcional."""
+    exigir_admin(db, solicitante_id)
     nombre = (datos.nombre_negocio or "").strip()
     if not nombre:
         raise HTTPException(status_code=400, detail="El nombre del negocio es obligatorio")

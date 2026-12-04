@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.boliranas_servicio import hay_partidas_activas, modulo_habilitado
 from app.database import get_db
+from app.permisos import id_solicitante, puede_ver_ganancias
 from app.models import (
     ConfiguracionNegocio,
     Division,
@@ -151,7 +152,9 @@ def _ganancia_periodo(
     return round(float(consulta.scalar() or 0.0), 2)
 
 
-def _turno_out(db: Session, turno: TurnoCaja) -> TurnoCajaOut:
+def _turno_out(
+    db: Session, turno: TurnoCaja, mostrar_ganancia: bool = False
+) -> TurnoCajaOut:
     hasta = turno.fecha_cierre or ahora_local()
     totales = _totales_por_forma_pago(db, turno.fecha_apertura, hasta)
     usuario = db.query(Usuario).filter(Usuario.id == turno.usuario_id).first()
@@ -166,11 +169,17 @@ def _turno_out(db: Session, turno: TurnoCaja) -> TurnoCajaOut:
         estado=turno.estado,
         fondo_inicial=float(turno.fondo_inicial or 0.0),
         totales=totales,
-        ganancia=_ganancia_periodo(db, turno.fecha_apertura, hasta),
+        ganancia=(
+            _ganancia_periodo(db, turno.fecha_apertura, hasta)
+            if mostrar_ganancia
+            else None
+        ),
     )
 
 
-def _turnos_out(db: Session, turnos: List[TurnoCaja]) -> List[TurnoCajaOut]:
+def _turnos_out(
+    db: Session, turnos: List[TurnoCaja], mostrar_ganancia: bool = False
+) -> List[TurnoCajaOut]:
     """Convierte varios turnos con consultas por lote.
 
     Sin esto, cada turno ejecuta tres consultas (totales, ganancia y usuario)
@@ -198,12 +207,14 @@ def _turnos_out(db: Session, turnos: List[TurnoCaja]) -> List[TurnoCajaOut]:
         db.query(PedidoItem)
         .filter(PedidoItem.pedido_id.in_(list(pedidos_por_id)))
         .all()
-        if pedidos_por_id
+        if mostrar_ganancia and pedidos_por_id
         else []
     )
-    costos = {
-        p.id: float(p.precio_compra or 0.0) for p in db.query(Producto).all()
-    }
+    costos = (
+        {p.id: float(p.precio_compra or 0.0) for p in db.query(Producto).all()}
+        if mostrar_ganancia
+        else {}
+    )
     usuarios = {
         u.id: (u.nombre or u.alias)
         for u in db.query(Usuario)
@@ -230,9 +241,10 @@ def _turnos_out(db: Session, turnos: List[TurnoCaja]) -> List[TurnoCajaOut]:
             for forma, monto in _pagos_de_pedido(pedido):
                 totales[forma] = round(totales[forma] + monto, 2)
             operaciones += 1
-            for item in items_por_pedido.get(pedido.id, []):
-                costo = costos.get(item.producto_id, 0.0)
-                ganancia += (item.precio_unitario - costo) * item.cantidad
+            if mostrar_ganancia:
+                for item in items_por_pedido.get(pedido.id, []):
+                    costo = costos.get(item.producto_id, 0.0)
+                    ganancia += (item.precio_unitario - costo) * item.cantidad
 
         resultado.append(
             TurnoCajaOut(
@@ -250,7 +262,7 @@ def _turnos_out(db: Session, turnos: List[TurnoCaja]) -> List[TurnoCajaOut]:
                     total=round(sum(totales.values()), 2),
                     operaciones=operaciones,
                 ),
-                ganancia=round(ganancia, 2),
+                ganancia=round(ganancia, 2) if mostrar_ganancia else None,
             )
         )
     return resultado
@@ -275,7 +287,10 @@ def anios_ventas(db: Session = Depends(get_db)):
 
 
 @router.get("/turno-ayer", response_model=Optional[TurnoCajaOut])
-def turno_ayer(db: Session = Depends(get_db)):
+def turno_ayer(
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Turno cuyo día de apertura fue ayer.
 
     Se identifica por ``fecha_apertura``, no por ``fecha_cierre``, de modo
@@ -296,14 +311,25 @@ def turno_ayer(db: Session = Depends(get_db)):
         .order_by(TurnoCaja.fecha_apertura.desc(), TurnoCaja.id.desc())
         .first()
     )
-    return _turno_out(db, turno) if turno else None
+    return (
+        _turno_out(db, turno, puede_ver_ganancias(db, solicitante_id))
+        if turno
+        else None
+    )
 
 
 @router.get("/turno-actual", response_model=Optional[TurnoCajaOut])
-def turno_actual(db: Session = Depends(get_db)):
+def turno_actual(
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Devuelve el turno de caja abierto (o null si no hay ninguno)."""
     turno = turno_abierto(db)
-    return _turno_out(db, turno) if turno else None
+    return (
+        _turno_out(db, turno, puede_ver_ganancias(db, solicitante_id))
+        if turno
+        else None
+    )
 
 
 def _crear_turno(
@@ -328,7 +354,8 @@ def _crear_turno(
     db.commit()
     db.refresh(turno)
     return AbrirTurnoOut(
-        mensaje="Turno de caja abierto", turno=_turno_out(db, turno)
+        mensaje="Turno de caja abierto",
+        turno=_turno_out(db, turno, puede_ver_ganancias(db, usuario.id)),
     )
 
 
@@ -347,7 +374,11 @@ def abrir_turno_compatibilidad(
 
 
 @router.post("/cerrar", response_model=TurnoCajaOut)
-def cerrar_turno(datos: CerrarTurnoIn, db: Session = Depends(get_db)):
+def cerrar_turno(
+    datos: CerrarTurnoIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Cierra el turno de caja abierto.
 
     Se rechaza el cierre mientras existan mesas ocupadas, pedidos sin
@@ -413,16 +444,20 @@ def cerrar_turno(datos: CerrarTurnoIn, db: Session = Depends(get_db)):
     turno.observaciones = datos.observaciones
     db.commit()
     db.refresh(turno)
-    return _turno_out(db, turno)
+    return _turno_out(db, turno, puede_ver_ganancias(db, solicitante_id))
 
 
 @router.get("/turnos", response_model=List[TurnoCajaOut])
-def listar_turnos(limite: int = 20, db: Session = Depends(get_db)):
+def listar_turnos(
+    limite: int = 20,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Historial de turnos de caja."""
     turnos = (
         db.query(TurnoCaja).order_by(TurnoCaja.id.desc()).limit(limite).all()
     )
-    return _turnos_out(db, turnos)
+    return _turnos_out(db, turnos, puede_ver_ganancias(db, solicitante_id))
 
 
 @router.get("/resumen", response_model=ResumenCajaOut)
@@ -431,6 +466,7 @@ def resumen_caja(
     offset_dias: int = 0,
     desde: Optional[datetime] = None,
     hasta: Optional[datetime] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Resumen de ventas y ganancias de un rango de días calendario.
@@ -486,7 +522,11 @@ def resumen_caja(
         desde=rango_desde,
         hasta=rango_hasta,
         totales=totales,
-        ganancia=_ganancia_periodo(db, rango_desde, rango_hasta),
+        ganancia=(
+            _ganancia_periodo(db, rango_desde, rango_hasta)
+            if puede_ver_ganancias(db, solicitante_id)
+            else None
+        ),
         pedidos_cerrados=len(cerrados),
         mesas_atendidas=len(mesas),
         por_forma_pago=por_forma,
@@ -499,6 +539,7 @@ def ventas_por_dia(
     offset_dias: int = 0,
     desde: Optional[datetime] = None,
     hasta: Optional[datetime] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Serie diaria de ventas y ganancias + top de productos.
@@ -544,6 +585,8 @@ def ventas_por_dia(
         .all()
     )
 
+    mostrar_ganancia = puede_ver_ganancias(db, solicitante_id)
+
     serie: dict = {}
     for i in range(dias_rango):
         dia = (inicio + timedelta(days=i)).date()
@@ -552,7 +595,7 @@ def ventas_por_dia(
             "tarjeta": 0.0,
             "transferencia": 0.0,
             "total": 0.0,
-            "ganancia": 0.0,
+            "ganancia": 0.0 if mostrar_ganancia else None,
         }
 
     pedidos_ids = [p.id for p in cerrados]
@@ -562,10 +605,13 @@ def ventas_por_dia(
         else []
     )
 
-    # Costo actual por producto (0 si el producto ya no existe).
-    costos = {
-        p.id: float(p.precio_compra or 0.0) for p in db.query(Producto).all()
-    }
+    # Costo actual por producto (0 si el producto ya no existe). Solo se
+    # consulta cuando el usuario puede ver información financiera.
+    costos = (
+        {p.id: float(p.precio_compra or 0.0) for p in db.query(Producto).all()}
+        if mostrar_ganancia
+        else {}
+    )
 
     items_por_pedido: dict = {}
     for item in items:
@@ -581,13 +627,14 @@ def ventas_por_dia(
             serie[clave][forma] = round(serie[clave][forma] + monto, 2)
         serie[clave]["total"] = round(serie[clave]["total"] + (pedido.total or 0), 2)
 
-        for item in items_por_pedido.get(pedido.id, []):
-            costo = costos.get(item.producto_id, 0.0)
-            serie[clave]["ganancia"] = round(
-                serie[clave]["ganancia"]
-                + (item.precio_unitario - costo) * item.cantidad,
-                2,
-            )
+        if mostrar_ganancia:
+            for item in items_por_pedido.get(pedido.id, []):
+                costo = costos.get(item.producto_id, 0.0)
+                serie[clave]["ganancia"] = round(
+                    serie[clave]["ganancia"]
+                    + (item.precio_unitario - costo) * item.cantidad,
+                    2,
+                )
 
     etiquetas = [str(d) for d in sorted(serie.keys())]
     datos = [serie[d] for d in sorted(serie.keys())]
@@ -624,7 +671,11 @@ def ventas_por_dia(
         "dias": dias_rango,
         "desde": inicio.isoformat(),
         "hasta": fin.isoformat(),
-        "total_ganancia": round(sum(d["ganancia"] for d in datos), 2),
+        "total_ganancia": (
+            round(sum(d["ganancia"] or 0.0 for d in datos), 2)
+            if mostrar_ganancia
+            else None
+        ),
     }
 
 

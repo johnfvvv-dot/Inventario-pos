@@ -37,6 +37,9 @@ class Usuario(Base):
     # Permiso para ajustar cantidades de pedidos (solo aplica a bartenders;
     # el admin siempre puede). Apagado por defecto.
     editar_cantidades = Column(Integer, nullable=False, default=0)
+    # Permiso para ver ganancias, costos y márgenes (solo aplica a bartenders;
+    # el admin siempre puede). Apagado por defecto.
+    mostrar_ganancias = Column(Integer, nullable=False, default=0)
     creado_en = Column(DateTime, default=ahora_local)
 
     pedidos = relationship("Pedido", back_populates="usuario")

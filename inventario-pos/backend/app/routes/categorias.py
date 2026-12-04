@@ -1,6 +1,6 @@
 """Endpoints de categorías de productos."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Categoria, Producto
+from app.permisos import exigir_admin, id_solicitante
 from app.schemas import CategoriaCreate, CategoriaOut
 
 router = APIRouter(tags=["categorias"])
@@ -34,8 +35,13 @@ def listar_categorias(db: Session = Depends(get_db)):
 
 
 @router.post("/", response_model=CategoriaOut, status_code=201)
-def crear_categoria(datos: CategoriaCreate, db: Session = Depends(get_db)):
-    """Crea una nueva categoría."""
+def crear_categoria(
+    datos: CategoriaCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
+    """Crea una nueva categoría (solo Administrador)."""
+    exigir_admin(db, solicitante_id)
     existente = (
         db.query(Categoria)
         .filter(func.lower(Categoria.nombre) == datos.nombre.strip().lower())
@@ -53,9 +59,13 @@ def crear_categoria(datos: CategoriaCreate, db: Session = Depends(get_db)):
 
 @router.put("/{categoria_id}", response_model=CategoriaOut)
 def actualizar_categoria(
-    categoria_id: int, datos: CategoriaCreate, db: Session = Depends(get_db)
+    categoria_id: int,
+    datos: CategoriaCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
-    """Renombra una categoría."""
+    """Renombra una categoría (solo Administrador)."""
+    exigir_admin(db, solicitante_id)
     categoria = db.query(Categoria).filter(Categoria.id == categoria_id).first()
     if not categoria:
         raise HTTPException(status_code=404, detail="Categoría no encontrada")
@@ -79,8 +89,13 @@ def actualizar_categoria(
 
 
 @router.delete("/{categoria_id}")
-def eliminar_categoria(categoria_id: int, db: Session = Depends(get_db)):
-    """Elimina una categoría (los productos quedan sin categoría)."""
+def eliminar_categoria(
+    categoria_id: int,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
+    """Elimina una categoría (solo Administrador)."""
+    exigir_admin(db, solicitante_id)
     categoria = db.query(Categoria).filter(Categoria.id == categoria_id).first()
     if not categoria:
         raise HTTPException(status_code=404, detail="Categoría no encontrada")

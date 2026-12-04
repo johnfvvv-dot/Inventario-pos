@@ -7,14 +7,14 @@ Reportes, Corte de caja, Historial, Personalización y Usuarios. El nombre
 comercial y el logo se configuran desde **Personalización**; el nombre oficial
 del producto sigue siendo **Inventario POS**.
 
-**Versión actual:** 1.6.5 · **Última actualización:** 26/11/2026
+**Versión actual:** 1.7.0 · **Última actualización:** 04/12/2026
 
 - **Backend:** FastAPI (Python) + SQLAlchemy
 - **Frontend:** React 18 + TypeScript
 - **Base de datos:** Neon PostgreSQL (modo híbrido) / SQLite (respaldo local)
 - **Ejecución:** `.exe` local + Render Free como respaldo + Cloudflare Pages
 
-## Modo híbrido (v1.6.5)
+## Modo híbrido (v1.7.0)
 
 El negocio opera con un único `InventarioPOS.exe` en el PC del mostrador y el
 frontend siempre publicado en Cloudflare Pages:
@@ -28,7 +28,7 @@ frontend siempre publicado en Cloudflare Pages:
 - Mientras la ventana del `.exe` esté abierta, el backend local sigue activo.
   No se instala como servicio de Windows: si se cierra la consola, el backend
   se detiene y el frontend pasa a Render.
-- El login solo muestra **`Inventario POS v1.6.5`**. No hay botón de conexión ni
+- El login solo muestra **`Inventario POS v1.7.0`**. No hay botón de conexión ni
   textos sobre el servidor activo; la detección es transparente.
 
 ### Lógica de detección
@@ -83,7 +83,7 @@ Opciones reales para el celular en la misma WiFi:
 Para habilitar la opción 1, permite el puerto **8000** en el firewall de
 Windows para redes privadas. La consola del `.exe` muestra la IP LAN activa.
 
-## Funcionalidades (v1.6.5)
+## Funcionalidades (v1.7.0)
 
 ### Módulos
 
@@ -532,7 +532,7 @@ navegador, la PWA o el APK está ejecutando un **build anterior**. La versión
 nuevo no puede apuntar a ngrok.
 
 1. Abre https://inventario-pos-bfw.pages.dev y confirma al pie del login que
-   diga **Inventario POS v1.6.5**.
+   diga **Inventario POS v1.7.0**.
 2. Si aparece la versión vieja, cierra todas las pestañas, borra los datos del
    sitio (o desinstala la PWA) y vuelve a abrir la URL.
 3. En el PC, cierra cualquier `InventarioPOS.exe` viejo y usa el nuevo de
@@ -759,12 +759,13 @@ git push -u origin feature/nueva-funcionalidad
 | `v1.6.2` | — | Validación de integrantes en todos los equipos y bloqueo de cuentas durante la partida |
 | `v1.6.3` | — | Cargos de Bolirana unificados por cuenta, títulos compactos y fracciones cortas, tickets consolidados por cuenta y sin `1 ×` en cargos; identidad visual La Lechuza y desglose de consumo compacto con detalle desplegable |
 | `v1.6.4` | — | Cargos de Bolirana en Cuentas de Cliente (división + participante), creación o reutilización automática de la cuenta del perdedor, cargos sin producto y tickets separados de la Cuenta General |
-| `v1.6.5` (actual) | — | Reutilización de la última partida de Bolirana con vista previa, quitar/agregar jugadores y reorganizar equipos sin borrar datos; liquidación con destino automático por perdedor y conteo de Cuentas de Cliente |
+| `v1.6.5` | — | Reutilización de la última partida de Bolirana con vista previa, quitar/agregar jugadores y reorganizar equipos sin borrar datos; liquidación con destino automático por perdedor y conteo de Cuentas de Cliente |
+| `v1.7.0` (actual) | — | Eliminación ordenada de mesas y barras, y permiso `mostrar_ganancias` para Bartender con ocultamiento de ganancias y precios de compra en la API |
 
 ## Despliegue en la nube
 
-**Estado (26/11/2026):** modo híbrido implementado y validado. El `.exe`
-conecta a Neon, la detección local/Render funciona y la versión 1.6.5 queda
+**Estado (04/12/2026):** modo híbrido implementado y validado. El `.exe`
+conecta a Neon, la detección local/Render funciona y la versión 1.7.0 queda
 lista para publicarse en Cloudflare Pages y Render.
 
 ### Arquitectura

@@ -15,6 +15,8 @@ interface Props {
   procesando?: boolean;
   error?: string | null;
   accionesExtra?: React.ReactNode;
+  /** Para avisos informativos: solo queda el botón Aceptar. */
+  ocultarCancelar?: boolean;
 }
 
 export default function ConfirmModal({
@@ -27,6 +29,7 @@ export default function ConfirmModal({
   procesando = false,
   error = null,
   accionesExtra = null,
+  ocultarCancelar = false,
 }: Props) {
   return (
     <div className="modal-overlay">
@@ -44,9 +47,15 @@ export default function ConfirmModal({
 
         <div className="modal-actions">
           {accionesExtra}
-          <button className="btn-secondary" onClick={onCancelar} disabled={procesando}>
-            {cancelar}
-          </button>
+          {!ocultarCancelar && (
+            <button
+              className="btn-secondary"
+              onClick={onCancelar}
+              disabled={procesando}
+            >
+              {cancelar}
+            </button>
+          )}
           <button className="btn-primary" onClick={onConfirmar} disabled={procesando}>
             <Icon nombre="check" size={15} />
             {procesando ? "Procesando..." : aceptar}

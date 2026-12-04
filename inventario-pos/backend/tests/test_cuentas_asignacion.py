@@ -29,6 +29,8 @@ class CuentasAsignacionTest(unittest.TestCase):
     def setUpClass(cls):
         cls.client_ctx = TestClient(app)
         cls.client = cls.client_ctx.__enter__()
+        # Las pruebas actúan como Administrador salvo que envíen otra cabecera.
+        cls.client.headers.update({"X-Usuario-Id": "1"})
         # La suite completa puede dejar un turno abierto de otro módulo.
         turno = cls.client.get("/api/caja/turno-actual")
         if not (turno.status_code == 200 and turno.json()):

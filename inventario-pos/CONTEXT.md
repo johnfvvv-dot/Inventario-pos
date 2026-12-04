@@ -1,8 +1,8 @@
 # La Lechuza · Inventario POS - Ficha de Contexto
 
-**Versión actual:** 1.6.5
+**Versión actual:** 1.7.0
 
-**Última actualización:** 26/11/2026
+**Última actualización:** 04/12/2026
 
 ## 1. Propósito del sistema
 
@@ -54,7 +54,7 @@ también empaquetarse como ejecutable de Windows o APK de Android.
   `https://inventario-pos-bfw.pages.dev/admin/usuarios`. El frontend siempre se
   sirve desde Cloudflare Pages; al iniciar sesión prueba en paralelo
   `localhost:8000`, `127.0.0.1:8000` y la IP LAN compilada, y si ninguna
-  responde usa Render. El login solo muestra `Inventario POS v1.6.5`; no hay
+  responde usa Render. El login solo muestra `Inventario POS v1.7.0`; no hay
   botón de conexión ni estado del servidor. El fallback seguro solo reintenta
   `GET`, `HEAD` y login.
 - **1.2.2 (05/11/2026):** tipografía uniforme en el modal de apertura, máscara de miles sin decimales para el Fondo Inicial de Caja e impresión de todos los tickets del turno con salto de página.
@@ -95,6 +95,13 @@ también empaquetarse como ejecutable de Windows o APK de Android.
   ni historial. Nuevo `GET /api/boliranas/{id}/configuracion-anterior`; la
   liquidación muestra el destino automático de cada perdedor y cuántas Cuentas
   de Cliente se actualizarán.
+- **1.7.0 (04/12/2026):** eliminación ordenada de mesas y barras (solo la
+  numeración más alta, con aviso exacto y validación en backend); permiso
+  `mostrar_ganancias` para Bartender, apagado por defecto y administrable desde
+  Usuarios. Sin el permiso, la API oculta ganancias y precios de compra; el
+  Administrador conserva acceso financiero total. Se añaden guardas de
+  Administrador en inventario, categorías, usuarios y configuración, y la
+  cabecera `X-Usuario-Id` para validar permisos operativos.
 - **1.2.1 (03/11/2026):** se elimina el endpoint forzado por
   `REACT_APP_API_URL` (se ignora aunque venga definido). `REACT_APP_CLOUD_API_URL`
   solo se acepta si es HTTPS, sin `ngrok`, sin localhost ni IP privada; en caso
@@ -394,7 +401,7 @@ también empaquetarse como ejecutable de Windows o APK de Android.
   despliegue, **La Lechuza**), agrega un logotipo cuadrado de 256×256 (data URL
   PNG/JPEG/WebP) y controla el interruptor del módulo **Bolirana**. El nombre
   oficial del producto sigue siendo **Inventario POS** y el login conserva
-  `Inventario POS v1.6.5`.
+  `Inventario POS v1.7.0`.
 - Los valores se guardan en la tabla `configuracion_negocio` (fila única
   `id=1`). La cabecera del Administrador y la del Bartender los leen mediante
   `useConfiguracionNegocio`, con copia en `localStorage` y evento
@@ -491,6 +498,11 @@ también empaquetarse como ejecutable de Windows o APK de Android.
   --noEmit` y build de producción del frontend sin errores. Se mantiene la validación
   histórica del modo híbrido (local, Pages→local y Pages→Render). La base de
   producción conserva solo los datos reales; las pruebas usan SQLite temporal.
+- **Validación 1.7.0 (04/12/2026):** 37/37 pruebas de integración del backend
+  (31 previas + 6 nuevas de permisos operativos), `npx tsc --noEmit` y build de
+  producción del frontend sin errores. Las pruebas nuevas cubren eliminación
+  ordenada de mesas/barras, ocultamiento de ganancias y precio de compra, y
+  guardas de Administrador.
 - **Limitación móvil:** Pages HTTPS bloquea `http://IP_LAN:8000` por Mixed
   Content; el permiso LNA solo habilita `localhost` en el navegador de prueba.
   Para el celular en la misma WiFi se abre `http://IP_LAN:8000`; si se usa

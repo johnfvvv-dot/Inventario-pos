@@ -1798,6 +1798,7 @@ select:focus {
   line-height: 1.5;
   margin-bottom: 0.9rem;
   color: var(--text);
+  white-space: pre-line;
 }
 
 /* Fila de 3 columnas para el formulario de producto */

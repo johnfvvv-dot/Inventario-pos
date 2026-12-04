@@ -21,6 +21,9 @@ export default function BartenderLayout() {
   const [editarCantidades, setEditarCantidades] = useState<boolean>(
     Boolean(usuario?.editar_cantidades)
   );
+  const [mostrarGanancias, setMostrarGanancias] = useState<boolean>(
+    Boolean(usuario?.mostrar_ganancias)
+  );
 
   useEffect(() => {
     if (!usuarioId) return;
@@ -33,8 +36,10 @@ export default function BartenderLayout() {
 
         const habilitadoStock = Boolean(datos?.ingreso_stock);
         const habilitadoCantidades = Boolean(datos?.editar_cantidades);
+        const habilitadoGanancias = Boolean(datos?.mostrar_ganancias);
         setIngresoStock(habilitadoStock);
         setEditarCantidades(habilitadoCantidades);
+        setMostrarGanancias(habilitadoGanancias);
 
         // Mantiene sincronizada la sesión guardada en el navegador. El evento
         // permite que las pantallas abiertas reaccionen sin recargar.
@@ -42,11 +47,14 @@ export default function BartenderLayout() {
         const cambioStock = Boolean(sesion.ingreso_stock) !== habilitadoStock;
         const cambioCantidades =
           Boolean(sesion.editar_cantidades) !== habilitadoCantidades;
-        if (cambioStock || cambioCantidades) {
+        const cambioGanancias =
+          Boolean(sesion.mostrar_ganancias) !== habilitadoGanancias;
+        if (cambioStock || cambioCantidades || cambioGanancias) {
           const actualizada = {
             ...sesion,
             ingreso_stock: habilitadoStock,
             editar_cantidades: habilitadoCantidades,
+            mostrar_ganancias: habilitadoGanancias,
           };
           localStorage.setItem("user", JSON.stringify(actualizada));
           window.dispatchEvent(
@@ -137,6 +145,7 @@ export default function BartenderLayout() {
               context={{
                 ingresoStockHabilitado: ingresoStock,
                 editarCantidadesHabilitado: editarCantidades,
+                mostrarGananciasHabilitado: mostrarGanancias,
               }}
             />
           </main>

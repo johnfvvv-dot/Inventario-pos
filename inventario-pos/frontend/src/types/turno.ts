@@ -17,5 +17,6 @@ export interface TurnoCaja {
   estado: string;
   fondo_inicial: number;
   totales: TotalesTurno;
-  ganancia: number;
+  /** Solo llega cuando el usuario tiene permiso para ver ganancias. */
+  ganancia?: number | null;
 }

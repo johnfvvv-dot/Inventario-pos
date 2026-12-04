@@ -1,6 +1,7 @@
-/** Pantalla de Corte de Caja - Administrador. */
+/** Pantalla de Corte de Caja - Administrador y Bartender. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import CierreTurnoModal from "../components/CierreTurnoModal";
 import TicketsModal from "../components/TicketsModal";
 import { useTurno } from "../context/TurnoContext";
@@ -17,7 +18,8 @@ interface Resumen {
   desde: string;
   hasta: string;
   totales: TotalesTurno;
-  ganancia: number;
+  /** Solo llega cuando el usuario tiene permiso para ver ganancias. */
+  ganancia?: number | null;
   pedidos_cerrados: number;
   mesas_atendidas: number;
   por_forma_pago: Record<string, number>;
@@ -43,6 +45,13 @@ export default function CorteCajaPage() {
     recargar: recargarTurno,
     solicitarApertura,
   } = useTurno();
+  const contexto = useOutletContext<
+    { mostrarGananciasHabilitado?: boolean } | undefined
+  >();
+  const usuario = JSON.parse(localStorage.getItem("user") || "{}");
+  const puedeVerGanancias =
+    contexto?.mostrarGananciasHabilitado ??
+    (usuario?.rol === "admin" || Boolean(usuario?.mostrar_ganancias));
   const [turnos, setTurnos] = useState<TurnoCaja[]>([]);
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [periodo, setPeriodo] = useState(1);
@@ -78,6 +87,17 @@ export default function CorteCajaPage() {
     if (cargandoTurno) return;
     cargarDatos();
   }, [cargarDatos, cargandoTurno, turno?.id]);
+
+  // Si el Administrador habilita o revoca las ganancias mientras la pantalla
+  // está abierta, se refrescan el turno y el resumen para traer u ocultar la
+  // información financiera sin recargar la página.
+  const permisoGananciasAnterior = useRef(puedeVerGanancias);
+  useEffect(() => {
+    if (permisoGananciasAnterior.current === puedeVerGanancias) return;
+    permisoGananciasAnterior.current = puedeVerGanancias;
+    recargarTurno();
+    cargarDatos();
+  }, [puedeVerGanancias, recargarTurno, cargarDatos]);
 
   const actualizar = async () => {
     await Promise.all([recargarTurno(), cargarDatos()]);
@@ -235,13 +255,15 @@ export default function CorteCajaPage() {
                 <h3>Total del turno</h3>
                 <h2>{formatearPrecio(turno.totales.total)}</h2>
               </div>
-              <div className="kpi-card kpi-ganancia">
-                <span className="kpi-card-icono">
-                  <Icon nombre="grafico" size={18} />
-                </span>
-                <h3>Ganancia del turno</h3>
-                <h2>{formatearPrecio(turno.ganancia || 0)}</h2>
-              </div>
+              {puedeVerGanancias && (
+                <div className="kpi-card kpi-ganancia">
+                  <span className="kpi-card-icono">
+                    <Icon nombre="grafico" size={18} />
+                  </span>
+                  <h3>Ganancia del turno</h3>
+                  <h2>{formatearPrecio(turno.ganancia || 0)}</h2>
+                </div>
+              )}
             </div>
           </>
         ) : cargandoTurno ? (
@@ -297,13 +319,15 @@ export default function CorteCajaPage() {
               <h3>Total</h3>
               <h2>{formatearPrecio(resumen.totales.total)}</h2>
             </div>
-            <div className="kpi-card kpi-ganancia">
-              <span className="kpi-card-icono">
-                <Icon nombre="grafico" size={18} />
-              </span>
-              <h3>Ganancia</h3>
-              <h2>{formatearPrecio(resumen.ganancia || 0)}</h2>
-            </div>
+            {puedeVerGanancias && (
+              <div className="kpi-card kpi-ganancia">
+                <span className="kpi-card-icono">
+                  <Icon nombre="grafico" size={18} />
+                </span>
+                <h3>Ganancia</h3>
+                <h2>{formatearPrecio(resumen.ganancia || 0)}</h2>
+              </div>
+            )}
           </div>
           <p className="muted small corte-resumen-pie">
             {resumen.pedidos_cerrados} pedidos cerrados ·{" "}
@@ -335,7 +359,7 @@ export default function CorteCajaPage() {
                 <th>Tarjeta</th>
                 <th>Transfer.</th>
                 <th>Total</th>
-                <th>Ganancia</th>
+                {puedeVerGanancias && <th>Ganancia</th>}
                 <th>Observaciones</th>
                 <th>Tickets</th>
               </tr>
@@ -367,9 +391,11 @@ export default function CorteCajaPage() {
                   <td className="corte-num">
                     <strong>{formatearPrecio(t.totales.total)}</strong>
                   </td>
-                  <td className="corte-num">
-                    {formatearPrecio(t.ganancia || 0)}
-                  </td>
+                  {puedeVerGanancias && (
+                    <td className="corte-num">
+                      {formatearPrecio(t.ganancia || 0)}
+                    </td>
+                  )}
                   <td className="obs-cell">{t.observaciones || "—"}</td>
                   <td>
                     <button
@@ -384,7 +410,10 @@ export default function CorteCajaPage() {
               ))}
               {turnos.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="empty-state">
+                  <td
+                    colSpan={puedeVerGanancias ? 13 : 12}
+                    className="empty-state"
+                  >
                     {cargandoDatos
                       ? "Cargando turnos..."
                       : "Todavía no hay turnos registrados."}

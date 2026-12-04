@@ -7,7 +7,7 @@ módulos: Inventario, Mesas, Pedidos, Bolirana (activable), Reportes, Corte de
 caja, Historial, Personalización y Usuarios. El nombre comercial y el logo se
 configuran desde Personalización; el producto se llama Inventario POS.
 
-Versión actual: 1.6.5 · Actualizado: 26/11/2026
+Versión actual: 1.7.0 · Actualizado: 04/12/2026
 
 
 REQUISITOS
