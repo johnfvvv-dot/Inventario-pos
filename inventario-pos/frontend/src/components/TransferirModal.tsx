@@ -191,7 +191,7 @@ export default function TransferirModal({
     barraNumero != null && cuentasOrigen.length === 0;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay">
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>

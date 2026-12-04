@@ -110,7 +110,7 @@ export default function AsignarPedidoModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={procesando ? undefined : onClose}>
+    <div className="modal-overlay">
       <div
         className="modal-box modal-asignar"
         onClick={(e) => e.stopPropagation()}

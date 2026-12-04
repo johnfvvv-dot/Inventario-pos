@@ -820,7 +820,7 @@ export default function IniciarPartidaBoliranaModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={procesando ? undefined : onClose}>
+    <div className="modal-overlay">
       <form
         className="modal-box modal-bolirana modal-xl"
         onClick={(e) => e.stopPropagation()}
