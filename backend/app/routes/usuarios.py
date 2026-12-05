@@ -1,12 +1,13 @@
 """Endpoints de usuarios: login por usuario, gestión de usuarios y roles."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Division, Pedido, TurnoCaja, Usuario
+from app.permisos import exigir_admin, id_solicitante
 from app.schemas import (
     CLAVE_INICIAL,
     ROLES,
@@ -31,6 +32,7 @@ def _a_usuario_out(usuario: Usuario) -> UsuarioOut:
         activo=bool(usuario.activo),
         ingreso_stock=bool(usuario.ingreso_stock),
         editar_cantidades=bool(usuario.editar_cantidades),
+        mostrar_ganancias=bool(usuario.mostrar_ganancias),
         creado_en=usuario.creado_en or ahora_local(),
     )
 
@@ -56,8 +58,12 @@ def login(datos: UsuarioLogin, db: Session = Depends(get_db)):
 
 
 @router.get("/", response_model=List[UsuarioOut])
-def listar_usuarios(db: Session = Depends(get_db)):
-    """Listar todos los usuarios."""
+def listar_usuarios(
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
+    """Listar todos los usuarios (solo Administrador)."""
+    exigir_admin(db, solicitante_id)
     usuarios = db.query(Usuario).order_by(Usuario.alias).all()
     return [_a_usuario_out(u) for u in usuarios]
 
@@ -72,8 +78,13 @@ def obtener_usuario(usuario_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/", response_model=UsuarioOut, status_code=201)
-def crear_usuario(datos: UsuarioCreate, db: Session = Depends(get_db)):
+def crear_usuario(
+    datos: UsuarioCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Crea un usuario. Si no se envía clave, se usa la clave inicial (1234)."""
+    exigir_admin(db, solicitante_id)
     alias = datos.alias.strip()
 
     if datos.rol not in ROLES:
@@ -104,9 +115,13 @@ def crear_usuario(datos: UsuarioCreate, db: Session = Depends(get_db)):
 
 @router.put("/{usuario_id}", response_model=UsuarioOut)
 def actualizar_usuario(
-    usuario_id: int, datos: UsuarioUpdate, db: Session = Depends(get_db)
+    usuario_id: int,
+    datos: UsuarioUpdate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
-    """Actualiza alias, nombre, rol, estado activo o permiso de stock."""
+    """Actualiza alias, nombre, rol, estado activo o permisos."""
+    exigir_admin(db, solicitante_id)
     usuario = db.query(Usuario).filter(Usuario.id == usuario_id).first()
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
@@ -170,6 +185,8 @@ def actualizar_usuario(
         usuario.ingreso_stock = 1 if datos.ingreso_stock else 0
     if datos.editar_cantidades is not None:
         usuario.editar_cantidades = 1 if datos.editar_cantidades else 0
+    if datos.mostrar_ganancias is not None:
+        usuario.mostrar_ganancias = 1 if datos.mostrar_ganancias else 0
 
     db.commit()
     db.refresh(usuario)
@@ -178,9 +195,13 @@ def actualizar_usuario(
 
 @router.put("/{usuario_id}/clave", response_model=UsuarioOut)
 def cambiar_clave(
-    usuario_id: int, datos: CambiarClaveIn, db: Session = Depends(get_db)
+    usuario_id: int,
+    datos: CambiarClaveIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
-    """Cambia la clave de un usuario."""
+    """Cambia la clave de un usuario (solo Administrador)."""
+    exigir_admin(db, solicitante_id)
     usuario = db.query(Usuario).filter(Usuario.id == usuario_id).first()
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
@@ -192,8 +213,13 @@ def cambiar_clave(
 
 
 @router.delete("/{usuario_id}")
-def eliminar_usuario(usuario_id: int, db: Session = Depends(get_db)):
+def eliminar_usuario(
+    usuario_id: int,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Elimina un usuario (no se permite borrar el último administrador)."""
+    exigir_admin(db, solicitante_id)
     usuario = db.query(Usuario).filter(Usuario.id == usuario_id).first()
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")

@@ -251,6 +251,17 @@ function idMesa(valor: number): number {
   return numero;
 }
 
+/** Usuario activo guardado por el login. El backend valida sus permisos. */
+function usuarioActualId(): number | null {
+  try {
+    const usuario = JSON.parse(localStorage.getItem("user") || "{}");
+    const id = Number(usuario?.id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 async function ejecutarFetch<T>(
   info: ApiInfo,
   url: string,
@@ -266,13 +277,16 @@ async function ejecutarFetch<T>(
     // Garantiza que la base no termine en slash y que url empiece con uno.
     const cleanBase = info.base.replace(/\/$/, "");
     const cleanUrl = url.startsWith("/") ? url : `/${url}`;
+    const usuarioId = usuarioActualId();
 
     response = await fetch(`${cleanBase}${cleanUrl}`, {
+      ...options,
       headers: {
         "Content-Type": "application/json",
+        ...(usuarioId ? { "X-Usuario-Id": String(usuarioId) } : {}),
+        ...((options.headers as Record<string, string>) || {}),
       },
       signal: controller.signal,
-      ...options,
     });
   } catch (err: any) {
     if (err?.name === "AbortError") {
@@ -470,6 +484,7 @@ export const api = {
       activo?: boolean;
       ingreso_stock?: boolean;
       editar_cantidades?: boolean;
+      mostrar_ganancias?: boolean;
     }
   ) =>
     request(`/usuarios/${usuarioId}`, {

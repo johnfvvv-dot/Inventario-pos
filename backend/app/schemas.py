@@ -45,6 +45,7 @@ class UsuarioUpdate(BaseModel):
     activo: Optional[bool] = None
     ingreso_stock: Optional[bool] = None
     editar_cantidades: Optional[bool] = None
+    mostrar_ganancias: Optional[bool] = None
 
 
 class CambiarClaveIn(BaseModel):
@@ -59,6 +60,7 @@ class UsuarioOut(BaseModel):
     activo: bool = True
     ingreso_stock: bool = False
     editar_cantidades: bool = False
+    mostrar_ganancias: bool = False
     creado_en: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
@@ -251,7 +253,8 @@ class TurnoCajaOut(BaseModel):
     estado: str
     fondo_inicial: float = 0.0
     totales: TotalesFormaPago
-    ganancia: float = 0.0
+    # Solo se envía cuando el usuario tiene permiso para ver ganancias.
+    ganancia: Optional[float] = None
 
 
 class AbrirTurnoIn(BaseModel):
@@ -274,7 +277,8 @@ class ResumenCajaOut(BaseModel):
     desde: Optional[datetime] = None
     hasta: Optional[datetime] = None
     totales: TotalesFormaPago
-    ganancia: float = 0.0
+    # Solo se envía cuando el usuario tiene permiso para ver ganancias.
+    ganancia: Optional[float] = None
     pedidos_cerrados: int
     mesas_atendidas: int
     por_forma_pago: dict = {}

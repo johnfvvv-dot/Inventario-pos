@@ -1,6 +1,6 @@
 # Guía de Ejecución Local - La Lechuza · Inventario POS
 
-**Versión:** 1.6.5 · **Última actualización:** 26/11/2026
+**Versión:** 1.7.0 · **Última actualización:** 04/12/2026
 
 **La Lechuza** es el nombre comercial del despliegue. El producto se llama
 **Inventario POS** y el nombre visible se configura desde **Personalización**.

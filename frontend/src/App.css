@@ -1798,6 +1798,7 @@ select:focus {
   line-height: 1.5;
   margin-bottom: 0.9rem;
   color: var(--text);
+  white-space: pre-line;
 }
 
 /* Fila de 3 columnas para el formulario de producto */
@@ -4439,8 +4440,19 @@ tbody tr:last-child td {
   margin: 0;
 }
 
+.corte-cabecera-acciones {
+  /* El botón se alinea con el select, no con el bloque completo del label. */
+  align-items: flex-end;
+}
+
 .corte-cabecera-acciones .form-group {
   margin-bottom: 0;
+}
+
+.corte-cabecera-acciones select,
+.corte-cabecera-acciones .btn-secondary {
+  height: 38px;
+  min-height: 38px;
 }
 
 .kpi-card {

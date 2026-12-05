@@ -31,6 +31,12 @@ router = APIRouter(tags=["mesas"])
 
 ESTADOS_PERMITIDOS = ["disponible", "ocupada", "cerrada"]
 
+MENSAJE_ELIMINACION_ORDENADA = (
+    "No es posible eliminar esta mesa/barra.\n\n"
+    "Las mesas y barras deben eliminarse de la numeración más alta hacia la más baja.\n\n"
+    "Por favor elimine primero la última mesa/barra creada."
+)
+
 
 def _resumen_cuenta(db: Session, mesas: List[Mesa]):
     """Calcula el total pendiente y el detalle por mesa."""
@@ -480,6 +486,26 @@ def eliminar_mesa(mesa_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Mesa no encontrada")
 
     es_barra = (mesa.tipo or "mesa") == "barra" and bool(mesa.grupo)
+
+    # Regla operativa: solo se elimina la mesa o barra con la numeración más
+    # alta. Así se evitan huecos y eliminaciones accidentales de posiciones
+    # intermedias. Los clientes individuales se archivan y no aplican.
+    tipo = mesa.tipo or "mesa"
+    if tipo in ("mesa", "barra"):
+        ultimo_numero = (
+            db.query(func.max(Mesa.numero))
+            .filter(func.coalesce(Mesa.tipo, "mesa") == tipo)
+            .scalar()
+        )
+        numero_actual = mesa.numero // 100 if tipo == "barra" else mesa.numero
+        ultimo = int(ultimo_numero or 0)
+        if tipo == "barra":
+            ultimo //= 100
+        if numero_actual < ultimo:
+            raise HTTPException(
+                status_code=400, detail=MENSAJE_ELIMINACION_ORDENADA
+            )
+
     exigir_mesa_sin_bolirana(db, mesa)
     mesas = (
         db.query(Mesa).filter(Mesa.grupo == mesa.grupo).all()

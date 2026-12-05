@@ -80,7 +80,13 @@ export default function AdminLayout() {
           </nav>
 
           <main className="admin-content">
-            <Outlet context={{ ingresoStockHabilitado: usuario.rol === "admin" }} />
+            <Outlet
+              context={{
+                ingresoStockHabilitado: usuario.rol === "admin",
+                editarCantidadesHabilitado: true,
+                mostrarGananciasHabilitado: true,
+              }}
+            />
           </main>
         </div>
       </div>

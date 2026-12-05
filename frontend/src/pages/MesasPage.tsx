@@ -21,6 +21,11 @@ interface Posicion {
   total_cuenta: number;
 }
 
+const MENSAJE_ELIMINACION_ORDENADA =
+  "No es posible eliminar esta mesa/barra.\n\n" +
+  "Las mesas y barras deben eliminarse de la numeración más alta hacia la más baja.\n\n" +
+  "Por favor elimine primero la última mesa/barra creada.";
+
 interface Mesa {
   id: number;
   numero: number;
@@ -53,6 +58,7 @@ export default function MesasPage() {
   const [aviso, setAviso] = useState<{ mesaId: number; texto: string } | null>(null);
   const [avisoBolirana, setAvisoBolirana] = useState<Mesa | null>(null);
   const [porEliminar, setPorEliminar] = useState<Mesa | null>(null);
+  const [avisoEliminar, setAvisoEliminar] = useState<Mesa | null>(null);
   const [errorEliminar, setErrorEliminar] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
@@ -181,6 +187,20 @@ export default function MesasPage() {
       setPorEliminar(null);
       await cargarMesas();
     } catch (err: any) {
+      // Si la pantalla quedó desactualizada, el backend es la fuente de
+      // verdad: se muestra el mismo aviso informativo con solo Aceptar.
+      const bloqueada = porEliminar;
+      if (
+        bloqueada &&
+        String(err.message || "").includes(
+          "No es posible eliminar esta mesa/barra"
+        )
+      ) {
+        setPorEliminar(null);
+        setErrorEliminar(null);
+        setAvisoEliminar(bloqueada);
+        return;
+      }
       // El modal permanece abierto con el motivo del rechazo
       setErrorEliminar(err.message);
     }
@@ -203,6 +223,23 @@ export default function MesasPage() {
       : mesa.tipo === "individual"
       ? mesa.nombre || "Cliente individual"
       : `Mesa ${mesa.numero}`;
+
+  /** Solo la mesa o barra con el número más alto puede eliminarse. */
+  const esUltimaEnSuTipo = (mesa: Mesa) => {
+    if (mesa.tipo === "individual") return true;
+    const delMismoTipo = mesas.filter((m) => m.tipo === mesa.tipo);
+    if (!delMismoTipo.length) return true;
+    return mesa.numero === Math.max(...delMismoTipo.map((m) => m.numero));
+  };
+
+  const solicitarEliminar = (mesa: Mesa) => {
+    setErrorEliminar(null);
+    if (!esUltimaEnSuTipo(mesa)) {
+      setAvisoEliminar(mesa);
+      return;
+    }
+    setPorEliminar(mesa);
+  };
 
   const individuales = mesas.filter((m) => m.tipo === "individual");
   // Orden estricto de la cuadrícula: mesas, barras y clientes individuales.
@@ -511,10 +548,7 @@ export default function MesasPage() {
                     ? "Eliminar barra completa"
                     : "Eliminar mesa"
                 }
-                onClick={() => {
-                  setErrorEliminar(null);
-                  setPorEliminar(mesa);
-                }}
+                onClick={() => solicitarEliminar(mesa)}
                 disabled={Boolean(mesa.en_bolirana)}
               >
                 <Icon nombre="eliminar" size={15} />
@@ -586,10 +620,7 @@ export default function MesasPage() {
                   <button
                     className="btn-icon danger"
                     title="Eliminar cliente individual"
-                    onClick={() => {
-                      setErrorEliminar(null);
-                      setPorEliminar(mesa);
-                    }}
+                    onClick={() => solicitarEliminar(mesa)}
                   >
                     <Icon nombre="eliminar" size={15} />
                   </button>
@@ -669,6 +700,18 @@ export default function MesasPage() {
               </>
             ) : null
           }
+        />
+      )}
+
+      {/* Aviso: solo puede eliminarse la última mesa o barra */}
+      {avisoEliminar && (
+        <ConfirmModal
+          titulo="Eliminación no permitida"
+          mensaje={MENSAJE_ELIMINACION_ORDENADA}
+          aceptar="Aceptar"
+          onConfirmar={() => setAvisoEliminar(null)}
+          onCancelar={() => setAvisoEliminar(null)}
+          ocultarCancelar
         />
       )}
 
