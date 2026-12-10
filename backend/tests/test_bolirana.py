@@ -13,6 +13,7 @@ from tests import _entorno  # noqa: F401,E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+from tests._sesion import CLAVE_PRUEBAS, autenticar, cabecera_usuario  # noqa: E402
 
 
 class BoliranaTest(unittest.TestCase):
@@ -20,8 +21,8 @@ class BoliranaTest(unittest.TestCase):
     def setUpClass(cls):
         cls.client_ctx = TestClient(app)
         cls.client = cls.client_ctx.__enter__()
-        # Las pruebas actúan como Administrador salvo que envíen otra cabecera.
-        cls.client.headers.update({"X-Usuario-Id": "1"})
+        # Las pruebas actúan como Administrador salvo que usen otra sesión.
+        autenticar(cls.client)
         # La suite completa puede dejar un turno abierto de otro módulo.
         turno = cls.client.get("/api/caja/turno-actual")
         if not (turno.status_code == 200 and turno.json()):
@@ -93,13 +94,19 @@ class BoliranaTest(unittest.TestCase):
         # El bartender no puede cambiar el interruptor global.
         bartender = self.client.post(
             "/api/usuarios/",
-            json={"alias": "BartenderBolirana", "rol": "bartender"},
+            json={
+                "alias": "BartenderBolirana",
+                "rol": "bartender",
+                "password": CLAVE_PRUEBAS,
+            },
         )
         self.assertEqual(bartender.status_code, 201, bartender.text)
         bartender_id = bartender.json()["id"]
+        headers = cabecera_usuario(self.client, bartender_id)
 
         respuesta = self.client.put(
             "/api/configuracion/modulos",
+            headers=headers,
             json={"usuario_id": bartender_id, "modulo_bolirana": True},
         )
         self.assertEqual(respuesta.status_code, 403, respuesta.text)
@@ -1666,13 +1673,19 @@ class BoliranaTest(unittest.TestCase):
     def test_03_bolirana_no_admin_no_administra(self):
         bartender = self.client.post(
             "/api/usuarios/",
-            json={"alias": "BartenderOpera", "rol": "bartender"},
+            json={
+                "alias": "BartenderOpera",
+                "rol": "bartender",
+                "password": CLAVE_PRUEBAS,
+            },
         )
         self.assertEqual(bartender.status_code, 201, bartender.text)
         bartender_id = bartender.json()["id"]
+        headers = cabecera_usuario(self.client, bartender_id)
 
         crear = self.client.post(
             "/api/boliranas/",
+            headers=headers,
             json={"nombre": "Bolirana Bartender", "usuario_id": bartender_id},
         )
         self.assertEqual(crear.status_code, 403, crear.text)

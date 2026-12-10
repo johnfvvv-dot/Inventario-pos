@@ -5,6 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
+from app.auditoria_servicio import registrar_auditoria
 from app.boliranas_servicio import (
     exigir_barra_sin_bolirana,
     exigir_mesa_sin_bolirana,
@@ -36,6 +37,7 @@ from app.models import (
     Producto,
     Usuario,
 )
+from app.permisos import exigir_usuario_activo, id_solicitante
 from app.schemas import (
     FORMAS_PAGO,
     AjusteLineaOut,
@@ -480,7 +482,7 @@ def cerrar_cuenta(
     mesa_id: int,
     liberar_mesa: bool = False,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Cierra la cuenta completa de la mesa (pedidos + divisiones).
@@ -524,7 +526,7 @@ def cerrar_cuenta(
         pedido.estado = "cerrado"
         pedido.forma_pago = forma_pago
         pedido.fecha_cierre = ahora
-        pedido.usuario_cierre_id = usuario_id
+        pedido.usuario_cierre_id = solicitante_id
         if not pedido.fecha_ocupacion:
             pedido.fecha_ocupacion = mesa.fecha_ocupacion or pedido.fecha or ahora
         pedido.guardar_origen(mesa)
@@ -543,7 +545,7 @@ def cerrar_cuenta(
                 participante,
                 forma_pago,
                 ahora,
-                usuario_cierre_id=usuario_id or division.usuario_id,
+                usuario_cierre_id=solicitante_id or division.usuario_id,
             )
         db.flush()
         recalcular_division(db, division)
@@ -556,6 +558,19 @@ def cerrar_cuenta(
         if liberar_mesa:
             mesa.fecha_ocupacion = None
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_cuenta",
+        entidad="mesa",
+        entidad_id=mesa.id,
+        despues={
+            "forma_pago": forma_pago,
+            "liberar_mesa": liberar_mesa,
+            "pedidos_cerrados": len(pedidos),
+            "divisiones": len(divisiones),
+        },
+    )
     db.commit()
 
     return consultar_cuenta(mesa_id, db)
@@ -566,7 +581,7 @@ def cerrar_cuenta_barra(
     numero_barra: int,
     liberar_barra: bool = False,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Cierra la cuenta completa de una barra (todas sus plazas).
@@ -613,7 +628,7 @@ def cerrar_cuenta_barra(
         pedido.estado = "cerrado"
         pedido.forma_pago = forma_pago
         pedido.fecha_cierre = ahora
-        pedido.usuario_cierre_id = usuario_id
+        pedido.usuario_cierre_id = solicitante_id
         plaza = mesas_por_id.get(pedido.mesa_id)
         if plaza:
             if not pedido.fecha_ocupacion:
@@ -636,7 +651,7 @@ def cerrar_cuenta_barra(
                     participante,
                     forma_pago,
                     ahora,
-                    usuario_cierre_id=usuario_id or division.usuario_id,
+                    usuario_cierre_id=solicitante_id or division.usuario_id,
                 )
             db.flush()
             recalcular_division(db, division)
@@ -646,6 +661,18 @@ def cerrar_cuenta_barra(
         if liberar_barra:
             mesa.fecha_ocupacion = None
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_cuenta_barra",
+        entidad="barra",
+        entidad_id=numero_barra,
+        despues={
+            "forma_pago": forma_pago,
+            "liberar_barra": liberar_barra,
+            "plazas": len(mesas),
+        },
+    )
     db.commit()
 
     return cuenta_barra(numero_barra, db)
@@ -653,7 +680,10 @@ def cerrar_cuenta_barra(
 
 @router.post("/mesa/{mesa_id}/transferir", response_model=TransferirCuentaOut)
 def transferir_cuenta(
-    mesa_id: int, destino_id: int, db: Session = Depends(get_db)
+    mesa_id: int,
+    destino_id: int,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
     """Transfiere una cuenta abierta entre mesas y plazas de barra."""
     exigir_turno_abierto(db)
@@ -762,6 +792,17 @@ def transferir_cuenta(
     origen.fecha_ocupacion = None
     destino.estado = "ocupada"
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="transferir_cuenta",
+        entidad="mesa",
+        entidad_id=origen.id,
+        despues={
+            "destino_id": destino.id,
+            "total_transferido": round(total, 2),
+        },
+    )
     db.commit()
 
     return TransferirCuentaOut(
@@ -776,7 +817,11 @@ def transferir_cuenta(
 
 
 @router.post("/dividir", response_model=DivisionOut, status_code=201)
-def dividir_cuenta(datos: DivisionCreate, db: Session = Depends(get_db)):
+def dividir_cuenta(
+    datos: DivisionCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Divide la cuenta de una mesa o de una barra completa entre varios clientes.
 
     En una barra se toma la cuenta agregada de todas sus plazas. Solo se
@@ -815,9 +860,7 @@ def dividir_cuenta(datos: DivisionCreate, db: Session = Depends(get_db)):
         mesas = [mesa]
         etiqueta = "la mesa"
 
-    usuario = db.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    usuario = exigir_usuario_activo(db, solicitante_id)
 
     if not datos.participantes:
         raise HTTPException(status_code=400, detail="Agrega al menos un cliente")
@@ -943,6 +986,18 @@ def dividir_cuenta(datos: DivisionCreate, db: Session = Depends(get_db)):
     # La mesa/plaza sigue ocupada
     mesa_division.estado = "ocupada"
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="dividir_cuenta",
+        entidad="division",
+        entidad_id=division.id,
+        despues={
+            "mesa_id": mesa_division.id,
+            "total": division.total,
+            "participantes": len(datos.participantes),
+        },
+    )
     db.commit()
 
     division = (
@@ -963,7 +1018,7 @@ def dividir_cuenta(datos: DivisionCreate, db: Session = Depends(get_db)):
 def pagar_participante(
     participante_id: int,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Cierra la división de UN alias (el cliente paga su parte).
@@ -1012,13 +1067,21 @@ def pagar_participante(
         participante,
         forma_pago,
         ahora,
-        usuario_cierre_id=usuario_id or division.usuario_id,
+        usuario_cierre_id=solicitante_id or division.usuario_id,
     )
     db.flush()
     recalcular_division(db, division)
     cerrar_division_si_corresponde(db, division, forma_pago)
 
     liberar_mesa_si_corresponde(db, mesa.id)
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="pagar_participante",
+        entidad="participante",
+        entidad_id=participante.id,
+        despues={"forma_pago": forma_pago, "subtotal": participante.subtotal},
+    )
     db.commit()
 
     participante = (
@@ -1037,7 +1100,7 @@ def pagar_participante(
 def pagar_division(
     division_id: int,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Marca como pagados TODOS los clientes de una división."""
@@ -1077,7 +1140,7 @@ def pagar_division(
             participante,
             forma_pago,
             ahora,
-            usuario_cierre_id=usuario_id or division.usuario_id,
+            usuario_cierre_id=solicitante_id or division.usuario_id,
         )
 
     db.flush()
@@ -1087,6 +1150,17 @@ def pagar_division(
     if mesa:
         liberar_mesa_si_corresponde(db, mesa.id)
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="pagar_division",
+        entidad="division",
+        entidad_id=division.id,
+        despues={
+            "forma_pago": forma_pago,
+            "participantes": len(division.participantes),
+        },
+    )
     db.commit()
     division = (
         db.query(Division)
@@ -1103,7 +1177,11 @@ def pagar_division(
 
 
 @router.post("/alias", response_model=DivisionOut, status_code=201)
-def crear_alias(datos: AliasCreate, db: Session = Depends(get_db)):
+def crear_alias(
+    datos: AliasCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Crea un alias vacío en la cuenta abierta de una mesa o barra.
 
     Reutiliza la misma estructura de divisiones que ``Dividir Cuenta``. El
@@ -1116,9 +1194,7 @@ def crear_alias(datos: AliasCreate, db: Session = Depends(get_db)):
         db, datos.mesa_id, datos.barra_numero, bloquear=True
     )
 
-    usuario = db.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    usuario = exigir_usuario_activo(db, solicitante_id)
 
     alias = datos.alias.strip()
     if not alias:
@@ -1155,6 +1231,14 @@ def crear_alias(datos: AliasCreate, db: Session = Depends(get_db)):
     if not mesa_base.fecha_ocupacion:
         mesa_base.fecha_ocupacion = ahora_local()
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_alias",
+        entidad="division",
+        entidad_id=division.id,
+        despues={"mesa_id": mesa_base.id, "alias": alias},
+    )
     db.commit()
 
     division = _cargar_division(db, division.id)
@@ -1165,7 +1249,7 @@ def crear_alias(datos: AliasCreate, db: Session = Depends(get_db)):
 def ajustar_linea_alias(
     item_id: int,
     datos: PedidoItemAjuste,
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Ajusta la cantidad de una línea de la cuenta de un alias.
@@ -1175,7 +1259,7 @@ def ajustar_linea_alias(
     no queda nada pendiente. Requiere el permiso ``editar_cantidades``.
     """
     exigir_turno_abierto(db)
-    validar_permiso_cantidades(db, usuario_id)
+    validar_permiso_cantidades(db, solicitante_id)
 
     item = (
         db.query(ParticipanteItem)
@@ -1228,6 +1312,7 @@ def ajustar_linea_alias(
         )
 
     cantidad = datos.cantidad
+    cantidad_anterior = item.cantidad
 
     # Misma lógica de inventario que el ajuste de un pedido general: la
     # diferencia se descuenta del stock y, al eliminar la línea, se devuelve.
@@ -1338,6 +1423,19 @@ def ajustar_linea_alias(
         participante_id_out = participante.id
         subtotal_out = participante.subtotal
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="ajustar_linea_alias",
+        entidad="participante_item",
+        entidad_id=item_id,
+        antes={"cantidad": cantidad_anterior},
+        despues={
+            "cantidad": cantidad,
+            "participante_id": participante_id_out,
+            "total_division": total_division,
+        },
+    )
     db.commit()
 
     return AjusteLineaOut(
@@ -1353,7 +1451,7 @@ def ajustar_linea_alias(
 def cerrar_general_mesa(
     mesa_id: int,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     liberar_mesa: bool = True,
     db: Session = Depends(get_db),
 ):
@@ -1370,7 +1468,9 @@ def cerrar_general_mesa(
         )
 
     ahora = ahora_local()
-    _cerrar_pedidos_generales(db, mesas, forma_pago, usuario_id, ahora)
+    cerrados = _cerrar_pedidos_generales(
+        db, mesas, forma_pago, solicitante_id, ahora
+    )
 
     if liberar_mesa or any(
         (m.tipo or "mesa") == "individual" for m in mesas
@@ -1378,6 +1478,18 @@ def cerrar_general_mesa(
         for mesa in mesas:
             liberar_mesa_si_corresponde(db, mesa.id)
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_cuenta_general",
+        entidad="mesa",
+        entidad_id=mesa_id,
+        despues={
+            "forma_pago": forma_pago,
+            "liberar_mesa": liberar_mesa,
+            "pedidos_cerrados": cerrados,
+        },
+    )
     db.commit()
     return consultar_cuenta(mesa_id, db)
 
@@ -1386,7 +1498,7 @@ def cerrar_general_mesa(
 def cerrar_general_barra(
     numero_barra: int,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     liberar_barra: bool = True,
     db: Session = Depends(get_db),
 ):
@@ -1402,12 +1514,26 @@ def cerrar_general_barra(
         )
 
     ahora = ahora_local()
-    _cerrar_pedidos_generales(db, mesas, forma_pago, usuario_id, ahora)
+    cerrados = _cerrar_pedidos_generales(
+        db, mesas, forma_pago, solicitante_id, ahora
+    )
 
     if liberar_barra:
         for mesa in mesas:
             liberar_mesa_si_corresponde(db, mesa.id)
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_cuenta_general",
+        entidad="barra",
+        entidad_id=numero_barra,
+        despues={
+            "forma_pago": forma_pago,
+            "liberar_barra": liberar_barra,
+            "pedidos_cerrados": cerrados,
+        },
+    )
     db.commit()
     return cuenta_barra(numero_barra, db)
 

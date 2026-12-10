@@ -22,6 +22,11 @@ from app.models import (  # noqa: E402
     PedidoItem,
     Usuario,
 )
+from tests._sesion import (  # noqa: E402
+    CLAVE_PRUEBAS,
+    autenticar,
+    cabecera_usuario,
+)
 
 
 class CuentasAsignacionTest(unittest.TestCase):
@@ -29,8 +34,8 @@ class CuentasAsignacionTest(unittest.TestCase):
     def setUpClass(cls):
         cls.client_ctx = TestClient(app)
         cls.client = cls.client_ctx.__enter__()
-        # Las pruebas actúan como Administrador salvo que envíen otra cabecera.
-        cls.client.headers.update({"X-Usuario-Id": "1"})
+        # Las pruebas actúan como Administrador salvo que usen otra sesión.
+        autenticar(cls.client)
         # La suite completa puede dejar un turno abierto de otro módulo.
         turno = cls.client.get("/api/caja/turno-actual")
         if not (turno.status_code == 200 and turno.json()):
@@ -401,7 +406,7 @@ class CuentasAsignacionTest(unittest.TestCase):
                 "alias": alias,
                 "nombre": alias,
                 "rol": "bartender",
-                "password": "1234",
+                "password": CLAVE_PRUEBAS,
             },
         )
         self.assertEqual(respuesta.status_code, 201, respuesta.text)
@@ -420,13 +425,13 @@ class CuentasAsignacionTest(unittest.TestCase):
 
         bartender = self.crear_usuario_bartender("Bartender Cantidades")
         self.assertFalse(bartender["editar_cantidades"])
+        headers = cabecera_usuario(self.client, bartender["id"])
         url = (
             f"/api/pedidos/{pedido['id']}/items/{item_hamburguesa['id']}"
-            f"?usuario_id={bartender['id']}"
         )
 
         # Sin permiso, el backend rechaza el ajuste.
-        respuesta = self.client.put(url, json={"cantidad": 3})
+        respuesta = self.client.put(url, headers=headers, json={"cantidad": 3})
         self.assertEqual(respuesta.status_code, 403, respuesta.text)
 
         # El administrador habilita el permiso y ahora sí puede ajustar.
@@ -437,11 +442,11 @@ class CuentasAsignacionTest(unittest.TestCase):
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         self.assertTrue(respuesta.json()["editar_cantidades"])
 
-        respuesta = self.client.put(url, json={"cantidad": 3})
+        respuesta = self.client.put(url, headers=headers, json={"cantidad": 3})
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         self.assertEqual(respuesta.json()["total"], 30.0)
 
-        respuesta = self.client.put(url, json={"cantidad": 2})
+        respuesta = self.client.put(url, headers=headers, json={"cantidad": 2})
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         self.assertEqual(respuesta.json()["total"], 21.0)
 
@@ -505,11 +510,13 @@ class CuentasAsignacionTest(unittest.TestCase):
         item_alias = cliente_pedido["items"][0]
 
         bartender = self.crear_usuario_bartender("Bartender Alias")
+        headers = cabecera_usuario(self.client, bartender["id"])
         url_ajuste = (
             f"/api/cuentas/participante-item/{item_alias['participante_item_id']}"
-            f"?usuario_id={bartender['id']}"
         )
-        respuesta = self.client.put(url_ajuste, json={"cantidad": 2})
+        respuesta = self.client.put(
+            url_ajuste, headers=headers, json={"cantidad": 2}
+        )
         self.assertEqual(respuesta.status_code, 403, respuesta.text)
 
         respuesta = self.client.put(
@@ -518,7 +525,9 @@ class CuentasAsignacionTest(unittest.TestCase):
         )
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         stock_antes_ajuste = self.stock_de(self.p3)
-        respuesta = self.client.put(url_ajuste, json={"cantidad": 2})
+        respuesta = self.client.put(
+            url_ajuste, headers=headers, json={"cantidad": 2}
+        )
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         ajuste = respuesta.json()
         self.assertFalse(ajuste["eliminado"])
@@ -541,8 +550,8 @@ class CuentasAsignacionTest(unittest.TestCase):
 
         # Cobrar primero la Cuenta General no toca las divisiones ni libera la mesa.
         respuesta = self.client.post(
-            f"/api/cuentas/mesa/{mesa['id']}/cerrar-general"
-            f"?forma_pago=efectivo&usuario_id={bartender['id']}"
+            f"/api/cuentas/mesa/{mesa['id']}/cerrar-general?forma_pago=efectivo",
+            headers=headers,
         )
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         cuenta = respuesta.json()
@@ -571,7 +580,8 @@ class CuentasAsignacionTest(unittest.TestCase):
         # Cobrar el alias tampoco duplica el cobro general.
         respuesta = self.client.post(
             f"/api/cuentas/participante/{cliente_pedido['id']}/pagar"
-            f"?forma_pago=tarjeta&usuario_id={bartender['id']}"
+            "?forma_pago=tarjeta",
+            headers=headers,
         )
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
         pagado = respuesta.json()

@@ -68,7 +68,10 @@ export default function BartenderLayout() {
 
     consultarPermiso();
     // Refresco periódico para reflejar cambios del Administrador sin recargar.
-    const intervalo = window.setInterval(consultarPermiso, 5000);
+    // Se pausa con la pestaña oculta para no generar tráfico innecesario.
+    const intervalo = window.setInterval(() => {
+      if (document.visibilityState === "visible") consultarPermiso();
+    }, 30000);
 
     const alVolverALaVentana = () => {
       if (document.visibilityState === "visible") consultarPermiso();
@@ -84,7 +87,12 @@ export default function BartenderLayout() {
     };
   }, [usuarioId]);
 
-  const cerrarSesion = () => {
+  const cerrarSesion = async () => {
+    try {
+      await api.logout();
+    } catch {
+      /* La sesión puede haber expirado; igual se limpia el navegador. */
+    }
     localStorage.removeItem("user");
     navigate("/");
   };

@@ -61,8 +61,20 @@ class UsuarioOut(BaseModel):
     ingreso_stock: bool = False
     editar_cantidades: bool = False
     mostrar_ganancias: bool = False
+    debe_cambiar_clave: bool = False
     creado_en: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class SesionOut(UsuarioOut):
+    """Respuesta del login: datos del usuario más el token de sesión."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expira_en: datetime
+    # El Administrador puede cambiarla desde Usuarios; se expone para avisar
+    # en la interfaz sin bloquear la operación.
+    debe_cambiar_clave: bool = False
 
 
 # ---------- Categorias ----------
@@ -98,15 +110,37 @@ class ProductoCreate(ProductoBase):
     precio_compra: float = Field(..., ge=0)
 
 
-class ProductoUpdate(ProductoBase):
-    """Edición: incluye el precio de compra para poder corregirlo."""
+class ProductoUpdate(BaseModel):
+    """Edición sin sobrescritura de stock.
 
+    El stock se modifica con ``stock_delta`` para no pisar ventas o ajustes
+    ocurridos mientras el formulario estaba abierto. El campo absoluto
+    ``stock`` de versiones anteriores se ignora.
+    """
+
+    nombre: str = Field(..., max_length=150)
+    descripcion: Optional[str] = Field(default=None, max_length=255)
+    precio: float = Field(..., gt=0)
     precio_compra: float = Field(..., ge=0)
+    categoria_id: Optional[int] = Field(default=None, gt=0)
+    stock_delta: Optional[int] = Field(default=None, ge=-1000000, le=1000000)
 
 
 class ProductoOut(ProductoBase):
     id: int
     precio_compra: Optional[float] = 0.0
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProductoCatalogoOut(BaseModel):
+    """Datos mínimos para filtros y reportes, sin costos ni descripciones."""
+
+    id: int
+    nombre: str
+    precio: float
+    stock: int
+    categoria_id: Optional[int] = None
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -780,7 +814,7 @@ class ParticipanteOut(BaseModel):
 
 class DivisionOut(BaseModel):
     id: int
-    mesa_id: int
+    mesa_id: Optional[int] = None
     total: float
     estado: str
     fecha: datetime

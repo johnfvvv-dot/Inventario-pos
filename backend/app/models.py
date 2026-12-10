@@ -2,7 +2,16 @@
 
 from typing import Optional
 
-from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -41,8 +50,56 @@ class Usuario(Base):
     # el admin siempre puede). Apagado por defecto.
     mostrar_ganancias = Column(Integer, nullable=False, default=0)
     creado_en = Column(DateTime, default=ahora_local)
+    # Bloqueo progresivo de login (H-09). Se reinicia al iniciar sesión.
+    intentos_fallidos = Column(Integer, nullable=False, default=0)
+    bloqueado_hasta = Column(DateTime, nullable=True)
+    # 1 mientras la cuenta conserve la clave inicial y deba cambiarla.
+    debe_cambiar_clave = Column(Integer, nullable=False, default=0)
 
     pedidos = relationship("Pedido", back_populates="usuario")
+
+
+class Sesion(Base):
+    """Sesión firmada del servidor (token opaco, solo se guarda su hash)."""
+
+    __tablename__ = "sesiones"
+
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(
+        Integer,
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    creado_en = Column(DateTime, default=ahora_local)
+    expira_en = Column(DateTime, nullable=False, index=True)
+    ultimo_uso = Column(DateTime, nullable=True)
+    ip = Column(String(64), nullable=True)
+    user_agent = Column(String(255), nullable=True)
+
+    usuario = relationship("Usuario")
+
+
+class Auditoria(Base):
+    """Registro de acciones sensibles para trazabilidad (H-07)."""
+
+    __tablename__ = "auditoria"
+
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(
+        Integer,
+        ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    accion = Column(String(60), nullable=False, index=True)
+    entidad = Column(String(60), nullable=False)
+    entidad_id = Column(Integer, nullable=True)
+    datos_anteriores = Column(Text, nullable=True)
+    datos_nuevos = Column(Text, nullable=True)
+    fecha = Column(DateTime, default=ahora_local, index=True)
+    ip = Column(String(64), nullable=True)
 
 
 class Categoria(Base):
@@ -110,6 +167,10 @@ class Mesa(Base):
 
 class Pedido(Base):
     __tablename__ = "pedidos"
+    __table_args__ = (
+        Index("ix_pedidos_fecha_estado", "fecha", "estado"),
+        Index("ix_pedidos_mesa_fecha", "mesa_id", "fecha"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     mesa_id = Column(Integer, ForeignKey("mesas.id"), nullable=True)
@@ -203,7 +264,9 @@ class Division(Base):
     __tablename__ = "divisiones"
 
     id = Column(Integer, primary_key=True, index=True)
-    mesa_id = Column(Integer, ForeignKey("mesas.id"), nullable=False)
+    # Nullable desde H-03: al eliminar una mesa/barra la división pagada
+    # conserva su origen en los campos históricos, pero ya no la referencia.
+    mesa_id = Column(Integer, ForeignKey("mesas.id"), nullable=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
     fecha = Column(DateTime, default=ahora_local)
     total = Column(Float, default=0.0)
@@ -211,12 +274,26 @@ class Division(Base):
     forma_pago = Column(String(20), nullable=True)  # efectivo | tarjeta | transferencia
     # Ocupación de la mesa/plaza al momento de dividir la cuenta.
     fecha_ocupacion = Column(DateTime, nullable=True)
+    # Origen conservado cuando la mesa se elimina (tickets e historial).
+    mesa_numero_historico = Column(Integer, nullable=True)
+    mesa_etiqueta_historica = Column(String(60), nullable=True)
 
     mesa = relationship("Mesa")
     usuario = relationship("Usuario")
     participantes = relationship(
         "Participante", back_populates="division", cascade="all, delete-orphan"
     )
+
+    @property
+    def etiqueta_historica(self) -> Optional[str]:
+        """Nombre visible del origen aunque la mesa ya no exista."""
+        if self.mesa_etiqueta_historica:
+            return self.mesa_etiqueta_historica
+        if self.mesa is not None:
+            return self.mesa.etiqueta_historial()
+        if self.mesa_numero_historico is not None:
+            return etiqueta_desde_numero_historico(self.mesa_numero_historico)
+        return None
 
 
 class Participante(Base):
@@ -396,6 +473,11 @@ class ParticipanteBolirana(Base):
         Integer, ForeignKey("mesas.id"), nullable=True, index=True
     )
     origen_barra_numero = Column(Integer, nullable=True)
+    # Origen conservado cuando se elimina la mesa (partidas finalizadas).
+    mesa_numero_historico = Column(Integer, nullable=True)
+    mesa_etiqueta_historica = Column(String(60), nullable=True)
+    origen_mesa_numero_historico = Column(Integer, nullable=True)
+    origen_etiqueta_historica = Column(String(60), nullable=True)
     # Equipo al que pertenece cuando la partida es por equipos.
     equipo = Column(String(60), nullable=True)
     es_perdedor = Column(Integer, nullable=False, default=0)
@@ -411,11 +493,21 @@ class ParticipanteBolirana(Base):
     @property
     def origen_etiqueta(self) -> Optional[str]:
         """Cuenta de origen visible de un alias vinculado."""
-        if self.origen_tipo == "mesa" and self.origen_mesa:
-            return f"Mesa {self.origen_mesa.numero}"
+        if self.origen_tipo == "mesa":
+            if self.origen_etiqueta_historica:
+                return self.origen_etiqueta_historica
+            if self.origen_mesa:
+                return f"Mesa {self.origen_mesa.numero}"
+            if self.origen_mesa_numero_historico is not None:
+                return etiqueta_desde_numero_historico(
+                    self.origen_mesa_numero_historico
+                )
+            return "Mesa"
         if self.origen_tipo == "individual":
             if self.origen_mesa and self.origen_mesa.nombre:
                 return f"Individual — {self.origen_mesa.nombre}"
+            if self.origen_etiqueta_historica:
+                return self.origen_etiqueta_historica
             return "Individual"
         if self.origen_tipo == "barra" and self.origen_barra_numero:
             return f"Barra {self.origen_barra_numero}"
@@ -426,7 +518,15 @@ class ParticipanteBolirana(Base):
         if self.tipo == "mesa":
             if self.mesa and (self.mesa.tipo or "mesa") == "individual":
                 return f"Individual — {self.mesa.nombre or 'Cliente'}"
-            return f"Mesa {self.mesa.numero}" if self.mesa else "Mesa"
+            if self.mesa:
+                return f"Mesa {self.mesa.numero}"
+            if self.mesa_etiqueta_historica:
+                return self.mesa_etiqueta_historica
+            if self.mesa_numero_historico is not None:
+                return etiqueta_desde_numero_historico(
+                    self.mesa_numero_historico
+                )
+            return "Mesa"
         if self.tipo == "barra":
             return f"Barra {self.barra_numero}"
         nombre = self.alias or "Jugador"

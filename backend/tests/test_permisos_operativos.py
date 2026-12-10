@@ -7,18 +7,25 @@ Cubren:
 - Las mutaciones administrativas rechazan a un Bartender.
 """
 
+import os
 import unittest
+from unittest.mock import patch
 
 # La configuración de la base debe existir antes de importar app.database.
 from tests import _entorno  # noqa: F401,E402
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import or_  # noqa: E402
+from sqlalchemy import or_, text  # noqa: E402
 
-from app.database import SessionLocal  # noqa: E402
-from app.main import app  # noqa: E402
+from app.database import SessionLocal, engine, tipo_database  # noqa: E402
+from app.main import app, _cors_origins  # noqa: E402
 from app.models import Mesa  # noqa: E402
 from app.routes.mesas import MENSAJE_ELIMINACION_ORDENADA  # noqa: E402
+from tests._sesion import (  # noqa: E402
+    CLAVE_PRUEBAS,
+    autenticar,
+    cabecera_usuario,
+)
 
 
 class PermisosOperativosTest(unittest.TestCase):
@@ -26,8 +33,8 @@ class PermisosOperativosTest(unittest.TestCase):
     def setUpClass(cls):
         cls.client_ctx = TestClient(app)
         cls.client = cls.client_ctx.__enter__()
-        # Las pruebas actúan como Administrador salvo que envíen otra cabecera.
-        cls.client.headers.update({"X-Usuario-Id": "1"})
+        # Las pruebas actúan como Administrador salvo que usen otra sesión.
+        autenticar(cls.client)
         turno = cls.client.get("/api/caja/turno-actual")
         if not (turno.status_code == 200 and turno.json()):
             respuesta = cls.client.post(
@@ -109,14 +116,14 @@ class PermisosOperativosTest(unittest.TestCase):
                 "alias": alias,
                 "nombre": alias,
                 "rol": "bartender",
-                "password": "1234",
+                "password": CLAVE_PRUEBAS,
             },
         )
         self.assertEqual(respuesta.status_code, 201, respuesta.text)
         return respuesta.json()
 
     def cabecera(self, usuario_id: int) -> dict:
-        return {"X-Usuario-Id": str(usuario_id)}
+        return cabecera_usuario(self.client, usuario_id)
 
     # ------------------------------------------------------------------
     # Eliminación ordenada
@@ -340,6 +347,222 @@ class PermisosOperativosTest(unittest.TestCase):
             json={"delta": -1},
         )
         self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+    # ------------------------------------------------------------------
+    # Endurecimiento del Bloque 1
+    # ------------------------------------------------------------------
+    def test_07_usuario_inactivo_no_puede_crear_pedidos(self):
+        bartender = self.crear_bartender("Bartender Inactivo")
+        # La sesión se obtiene antes de desactivar: al desactivarlo, el
+        # backend invalida sus sesiones y el token deja de servir (401).
+        headers = self.cabecera(bartender["id"])
+        respuesta = self.client.put(
+            f"/api/usuarios/{bartender['id']}", json={"activo": False}
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+        mesa = self.crear_mesa(self.siguiente_numero_mesa())
+        producto = self.productos["Hamburguesa"]
+
+        respuesta = self.client.post(
+            "/api/pedidos/",
+            headers=headers,
+            json={
+                "mesa_id": mesa["id"],
+                "usuario_id": bartender["id"],
+                "items": [{"producto_id": producto["id"], "cantidad": 1}],
+            },
+        )
+        self.assertEqual(respuesta.status_code, 401, respuesta.text)
+        self.assertEqual(
+            respuesta.json()["detail"],
+            "La sesión expiró. Inicia sesión de nuevo.",
+        )
+
+        respuesta = self.client.post(
+            "/api/pedidos/para-llevar",
+            headers=headers,
+            json={
+                "usuario_id": bartender["id"],
+                "items": [{"producto_id": producto["id"], "cantidad": 1}],
+                "pagos": [{"forma_pago": "efectivo", "monto": 1}],
+            },
+        )
+        self.assertEqual(respuesta.status_code, 401, respuesta.text)
+        self.assertEqual(
+            respuesta.json()["detail"],
+            "La sesión expiró. Inicia sesión de nuevo.",
+        )
+
+    def test_08_bartender_solo_consulta_su_propio_usuario(self):
+        propio = self.crear_bartender("Bartender Propio")
+        ajeno = self.crear_bartender("Bartender Ajeno")
+        headers = self.cabecera(propio["id"])
+
+        respuesta = self.client.get(
+            f"/api/usuarios/{propio['id']}", headers=headers
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+        respuesta = self.client.get(
+            f"/api/usuarios/{ajeno['id']}", headers=headers
+        )
+        self.assertEqual(respuesta.status_code, 403, respuesta.text)
+
+        # El Administrador sí puede consultar cualquier ficha.
+        respuesta = self.client.get(f"/api/usuarios/{ajeno['id']}")
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+    def test_09_categoria_duplicada_responde_409(self):
+        nombre = "Categoría Bloque 1"
+        respuesta = self.client.post("/api/categorias/", json={"nombre": nombre})
+        self.assertEqual(respuesta.status_code, 201, respuesta.text)
+        primera = respuesta.json()
+
+        respuesta = self.client.post("/api/categorias/", json={"nombre": nombre})
+        self.assertEqual(respuesta.status_code, 409, respuesta.text)
+
+        respuesta = self.client.post(
+            "/api/categorias/", json={"nombre": f"{nombre} Bis"}
+        )
+        self.assertEqual(respuesta.status_code, 201, respuesta.text)
+        segunda = respuesta.json()
+
+        # Renombrar a un nombre existente (sin distinguir mayúsculas) falla.
+        respuesta = self.client.put(
+            f"/api/categorias/{segunda['id']}",
+            json={"nombre": nombre.lower()},
+        )
+        self.assertEqual(respuesta.status_code, 409, respuesta.text)
+
+        # Mantener su propio nombre (aunque cambie mayúsculas) sí se permite.
+        respuesta = self.client.put(
+            f"/api/categorias/{segunda['id']}",
+            json={"nombre": f"{nombre} bis"},
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+        self.client.delete(f"/api/categorias/{segunda['id']}")
+        self.client.delete(f"/api/categorias/{primera['id']}")
+
+    def test_10_apertura_de_turno_exige_sesion_y_cors_sin_comodin(self):
+        # Sin token, cualquier ruta de la API responde 401.
+        token = self.client.headers.pop("Authorization")
+        try:
+            respuesta = self.client.post("/api/caja/abrir")
+        finally:
+            self.client.headers["Authorization"] = token
+        self.assertEqual(respuesta.status_code, 401, respuesta.text)
+
+        with patch.dict(os.environ, {"CORS_ORIGINS": ""}):
+            origenes = _cors_origins()
+        self.assertNotIn("*", origenes)
+        self.assertIn("http://localhost:3000", origenes)
+
+        with patch.dict(os.environ, {"CORS_ORIGINS": "https://ejemplo.com/"}):
+            self.assertEqual(_cors_origins(), ["https://ejemplo.com"])
+
+        # El comodín se ignora incluso si aparece mezclado con un origen.
+        with patch.dict(
+            os.environ,
+            {"CORS_ORIGINS": "*, https://ejemplo.com/"},
+        ):
+            self.assertEqual(_cors_origins(), ["https://ejemplo.com"])
+
+    def test_11_edicion_no_sobrescribe_stock_y_catalogo_es_completo(self):
+        respuesta = self.client.post(
+            "/api/inventario/",
+            json={
+                "nombre": "Producto Bloque 2",
+                "descripcion": "Prueba de delta",
+                "precio": 1000,
+                "precio_compra": 500,
+                "stock": 10,
+                "categoria_id": None,
+            },
+        )
+        self.assertEqual(respuesta.status_code, 201, respuesta.text)
+        producto = respuesta.json()
+
+        # Simula una venta ocurrida después de cargar el formulario.
+        respuesta = self.client.post(
+            f"/api/inventario/{producto['id']}/stock/ajuste",
+            json={"delta": -3},
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        self.assertEqual(respuesta.json()["stock"], 7)
+
+        datos_edicion = {
+            "nombre": producto["nombre"],
+            "descripcion": producto["descripcion"],
+            "precio": 1200,
+            "precio_compra": 600,
+            "categoria_id": None,
+        }
+
+        # Un cliente anterior envía el stock absoluto: debe ignorarse.
+        respuesta = self.client.put(
+            f"/api/inventario/{producto['id']}",
+            json={**datos_edicion, "stock": 10},
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        self.assertEqual(respuesta.json()["stock"], 7)
+
+        # La variación del formulario se aplica como delta sobre el stock real.
+        respuesta = self.client.put(
+            f"/api/inventario/{producto['id']}",
+            json={**datos_edicion, "stock_delta": 2},
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        self.assertEqual(respuesta.json()["stock"], 9)
+
+        respuesta = self.client.get("/api/inventario/catalogo")
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+        catalogo = respuesta.json()
+        self.assertTrue(any(p["id"] == producto["id"] for p in catalogo))
+        self.assertTrue(all("precio_compra" not in p for p in catalogo))
+
+        respuesta = self.client.delete(f"/api/inventario/{producto['id']}")
+        self.assertEqual(respuesta.status_code, 200, respuesta.text)
+
+    def test_12_indices_de_pedidos_y_pragmas_sqlite(self):
+        from sqlalchemy import inspect
+
+        indices = {
+            indice["name"]
+            for indice in inspect(engine).get_indexes("pedidos")
+        }
+        self.assertIn("ix_pedidos_fecha_estado", indices)
+        self.assertIn("ix_pedidos_mesa_fecha", indices)
+
+        if tipo_database() != "sqlite":
+            self.skipTest("Los pragmas solo aplican a SQLite")
+
+        with engine.connect() as conexion:
+            modo = conexion.execute(text("PRAGMA journal_mode")).scalar()
+            espera = conexion.execute(text("PRAGMA busy_timeout")).scalar()
+            claves = conexion.execute(text("PRAGMA foreign_keys")).scalar()
+        self.assertEqual(str(modo).lower(), "wal")
+        self.assertEqual(int(espera), 5000)
+        self.assertEqual(int(claves), 1)
+
+    def test_13_migracion_recrea_indices_compuestos(self):
+        from sqlalchemy import inspect
+
+        from app.main import _migrar_indices_pedidos
+
+        with engine.begin() as conexion:
+            conexion.execute(text("DROP INDEX IF EXISTS ix_pedidos_fecha_estado"))
+            conexion.execute(text("DROP INDEX IF EXISTS ix_pedidos_mesa_fecha"))
+
+        _migrar_indices_pedidos()
+
+        indices = {
+            indice["name"]
+            for indice in inspect(engine).get_indexes("pedidos")
+        }
+        self.assertIn("ix_pedidos_fecha_estado", indices)
+        self.assertIn("ix_pedidos_mesa_fecha", indices)
 
 
 if __name__ == "__main__":

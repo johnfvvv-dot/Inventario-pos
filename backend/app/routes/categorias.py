@@ -4,14 +4,30 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auditoria_servicio import registrar_auditoria
 from app.database import get_db
 from app.models import Categoria, Producto
 from app.permisos import exigir_admin, id_solicitante
 from app.schemas import CategoriaCreate, CategoriaOut
 
 router = APIRouter(tags=["categorias"])
+
+MENSAJE_CATEGORIA_DUPLICADA = "La categoría ya existe"
+
+
+def _nombre_ocupado(
+    db: Session, nombre: str, excluir_id: Optional[int] = None
+) -> bool:
+    """True si otra categoría ya usa el mismo nombre sin distinguir mayúsculas."""
+    consulta = db.query(Categoria).filter(
+        func.lower(Categoria.nombre) == nombre.lower()
+    )
+    if excluir_id is not None:
+        consulta = consulta.filter(Categoria.id != excluir_id)
+    return consulta.first() is not None
 
 
 @router.get("/", response_model=List[CategoriaOut])
@@ -42,17 +58,28 @@ def crear_categoria(
 ):
     """Crea una nueva categoría (solo Administrador)."""
     exigir_admin(db, solicitante_id)
-    existente = (
-        db.query(Categoria)
-        .filter(func.lower(Categoria.nombre) == datos.nombre.strip().lower())
-        .first()
-    )
-    if existente:
-        raise HTTPException(status_code=400, detail="La categoría ya existe")
+    nombre = datos.nombre.strip()
+    if _nombre_ocupado(db, nombre):
+        raise HTTPException(status_code=409, detail=MENSAJE_CATEGORIA_DUPLICADA)
 
-    categoria = Categoria(nombre=datos.nombre.strip(), activa=1)
+    categoria = Categoria(nombre=nombre, activa=1)
     db.add(categoria)
-    db.commit()
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_categoria",
+        entidad="categoria",
+        entidad_id=categoria.id,
+        despues={"nombre": categoria.nombre},
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail=MENSAJE_CATEGORIA_DUPLICADA
+        ) from None
     db.refresh(categoria)
     return CategoriaOut(id=categoria.id, nombre=categoria.nombre, activa=True, total_productos=0)
 
@@ -70,8 +97,28 @@ def actualizar_categoria(
     if not categoria:
         raise HTTPException(status_code=404, detail="Categoría no encontrada")
 
-    categoria.nombre = datos.nombre.strip()
-    db.commit()
+    nombre = datos.nombre.strip()
+    if _nombre_ocupado(db, nombre, excluir_id=categoria_id):
+        raise HTTPException(status_code=409, detail=MENSAJE_CATEGORIA_DUPLICADA)
+
+    nombre_anterior = categoria.nombre
+    categoria.nombre = nombre
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="actualizar_categoria",
+        entidad="categoria",
+        entidad_id=categoria.id,
+        antes={"nombre": nombre_anterior},
+        despues={"nombre": nombre},
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail=MENSAJE_CATEGORIA_DUPLICADA
+        ) from None
     db.refresh(categoria)
 
     total = (
@@ -104,6 +151,14 @@ def eliminar_categoria(
         {"categoria_id": None}
     )
     nombre = categoria.nombre
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="eliminar_categoria",
+        entidad="categoria",
+        entidad_id=categoria.id,
+        antes={"nombre": nombre},
+    )
     db.delete(categoria)
     db.commit()
     return {"message": f"Categoría '{nombre}' eliminada"}

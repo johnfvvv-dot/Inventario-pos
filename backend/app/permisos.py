@@ -1,28 +1,35 @@
 """Validaciones de permisos reutilizables.
 
-El frontend envía el usuario activo en la cabecera ``X-Usuario-Id``. El
-backend es la fuente de verdad: nunca se confía únicamente en que la pantalla
-oculte un botón.
-
-Nota de seguridad: mientras no exista una sesión firmada en el servidor, un
-cliente malicioso podría falsificar esa cabecera. Estas validaciones evitan
-errores operativos y elevan el costo de un abuso, pero la autenticación real
-debe implementarse con tokens de sesión.
+La identidad se obtiene de la sesión validada por el middleware (token
+``Authorization: Bearer``). Nunca se confía en ``X-Usuario-Id`` ni en ids
+enviados por el cliente para autorizar operaciones (H-01/H-10).
 """
 
 from typing import Optional
 
-from fastapi import Header, HTTPException
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.models import Usuario
+from app.sesiones_servicio import Identidad
+
+
+def identidad_actual(request: Request) -> Identidad:
+    """Identidad autenticada que dejó el middleware en la petición."""
+    identidad = getattr(request.state, "identidad", None)
+    if identidad is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Sesión requerida. Inicia sesión de nuevo.",
+        )
+    return identidad
 
 
 def id_solicitante(
-    x_usuario_id: Optional[int] = Header(default=None, alias="X-Usuario-Id")
-) -> Optional[int]:
-    """Usuario que realiza la petición (cabecera enviada por el frontend)."""
-    return x_usuario_id
+    identidad: Identidad = Depends(identidad_actual),
+) -> int:
+    """Id del usuario autenticado, derivado de la sesión."""
+    return identidad.id
 
 
 def _buscar_usuario(db: Session, usuario_id: Optional[int]) -> Optional[Usuario]:
@@ -37,6 +44,18 @@ def puede_ver_ganancias(db: Session, usuario_id: Optional[int]) -> bool:
     if not usuario or not usuario.activo:
         return False
     return usuario.rol == "admin" or bool(usuario.mostrar_ganancias)
+
+
+def exigir_usuario_activo(db: Session, usuario_id: Optional[int]) -> Usuario:
+    """Devuelve el usuario si existe y está activo; si no, responde 403/404."""
+    usuario = _buscar_usuario(db, usuario_id)
+    if not usuario:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    if not usuario.activo:
+        raise HTTPException(
+            status_code=403, detail="El usuario está desactivado."
+        )
+    return usuario
 
 
 def exigir_admin(db: Session, usuario_id: Optional[int]) -> Usuario:

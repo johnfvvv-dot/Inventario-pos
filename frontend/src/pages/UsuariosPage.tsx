@@ -16,6 +16,7 @@ interface Usuario {
   ingreso_stock: boolean;
   editar_cantidades: boolean;
   mostrar_ganancias: boolean;
+  debe_cambiar_clave?: boolean;
   creado_en: string;
 }
 
@@ -55,7 +56,7 @@ export default function UsuariosPage() {
         alias: nuevo.alias.trim(),
         nombre: nuevo.nombre.trim() || undefined,
         rol: nuevo.rol,
-        password: nuevo.clave.trim() || undefined, // si va vacío usa la clave inicial
+        password: nuevo.clave.trim() || undefined, // vacío = clave inicial con cambio obligatorio
       });
       setMensaje(
         `Usuario "${nuevo.alias.trim()}" creado${

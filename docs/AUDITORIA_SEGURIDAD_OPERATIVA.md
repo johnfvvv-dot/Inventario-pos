@@ -19,7 +19,9 @@ Se implementaron y validaron las dos reglas solicitadas:
 
 **Resultado de validación:** 37/37 pruebas de backend, `tsc --noEmit` sin errores y build de producción correcto (`main.379e07ea.js`).
 
-**Conclusión:** las reglas operativas quedaron implementadas y cubiertas por pruebas. Sin embargo, la API **no tiene autenticación de sesión**: la identidad viaja en la cabecera `X-Usuario-Id`, que un cliente malicioso puede falsificar. Por tanto, los permisos nuevos son una defensa operativa y de interfaz, **no una frontera de seguridad definitiva**. Antes de publicar deben atenderse como mínimo los hallazgos H-01, H-02 y H-03.
+**Conclusión:** las reglas operativas quedaron implementadas y cubiertas por pruebas. Sin embargo, la API **no tiene autenticación de sesión**: la identidad viaja en la cabecera `X-Usuario-Id`, que un cliente malicioso puede falsificar. Por tanto, los permisos nuevos son una defensa operativa y de interfaz, **no una frontera de seguridad definitiva**. Antes de publicar deben atenderse como mínimo los hallazgos H-01 y H-02; H-03 quedó validado en PostgreSQL 18 local.
+
+> **Actualización 08/12/2026:** la sección 12 reemplaza esta conclusión. El Bloque 3 incorporó sesión de servidor con token Bearer, identidad derivada de la sesión (H-01/H-10), auditoría (H-07), bloqueo de login y cambio obligatorio de la clave inicial (H-09). H-02 sigue pendiente.
 
 ---
 
@@ -139,16 +141,16 @@ Ambas crean numeraciones libres por encima de las existentes para no depender de
 
 | ID | Área | Hallazgo | Riesgo | Prioridad | Recomendación | Estado |
 |---|---|---|---|---|---|---|
-| H-01 | API / Autenticación | No hay sesión firmada en el servidor; el rol y el usuario se deducen de `X-Usuario-Id` o de parámetros enviados por el cliente. | Suplantación de Administrador, lectura de ganancias/costos, mutaciones no autorizadas. | **Crítica** | Implementar JWT o sesión firmada, validar identidad y rol en cada endpoint, rate limiting y auditoría. | Mitigado parcialmente; abierto |
-| H-02 | API / CORS | `CORS_ORIGINS` por defecto es `*` y se habilita `allow_private_network`. | Cualquier sitio web puede llamar al backend local o público; con H-01, compromiso total. | **Alta** | Restringir orígenes a Cloudflare Pages y localhost/LAN explícitos; eliminar `*` en producción. | Abierto |
-| H-03 | Mesas/Barras / PostgreSQL | `divisiones.mesa_id` es `NOT NULL` y `participantes_bolirana.mesa_id`/`origen_mesa_id` referencian mesas sin `ON DELETE`. Al borrar una mesa con historial, PostgreSQL puede rechazar el `DELETE`. | Error 500 al eliminar la mesa/barra más alta con divisiones pagadas o Bolirana histórica; SQLite no lo detecta porque no aplica FKs por defecto. | **Alta** | Migrar `Division.mesa_id` a nullable y ponerlo en `NULL` antes de borrar; hacer lo mismo con las referencias históricas de Bolirana o guardar etiqueta histórica. Probar contra PostgreSQL. | Abierto |
+| H-01 | API / Autenticación | No hay sesión firmada en el servidor; el rol y el usuario se deducen de `X-Usuario-Id` o de parámetros enviados por el cliente. | Suplantación de Administrador, lectura de ganancias/costos, mutaciones no autorizadas. | **Crítica** | Implementar JWT o sesión firmada, validar identidad y rol en cada endpoint, rate limiting y auditoría. | Resuelto: sesión opaca con token Bearer, hash SHA-256 en BD y middleware global; `X-Usuario-Id` ya no autoriza |
+| H-02 | API / CORS | `CORS_ORIGINS` por defecto es `*` y se habilita `allow_private_network`. | Cualquier sitio web puede llamar al backend local o público; con H-01, compromiso total. | **Alta** | Restringir orígenes a Cloudflare Pages y localhost/LAN explícitos; eliminar `*` en producción. | Mitigado parcialmente en código: sin `CORS_ORIGINS` solo se permite localhost/LAN; `allow_private_network` sigue activo |
+| H-03 | Mesas/Barras / PostgreSQL | `divisiones.mesa_id` es `NOT NULL` y `participantes_bolirana.mesa_id`/`origen_mesa_id` referencian mesas sin `ON DELETE`. Al borrar una mesa con historial, PostgreSQL puede rechazar el `DELETE`. | Error 500 al eliminar la mesa/barra más alta con divisiones pagadas o Bolirana histórica; SQLite no lo detecta porque no aplica FKs por defecto. | **Alta** | Migrar `Division.mesa_id` a nullable y ponerlo en `NULL` antes de borrar; hacer lo mismo con las referencias históricas de Bolirana o guardar etiqueta histórica. Probar contra PostgreSQL. | Resuelto y validado en PostgreSQL 18 local; pendiente repetirlo en Neon |
 | H-04 | Ganancias / Historial | La ganancia histórica se calcula con el `precio_compra` **actual** del producto. | Cambiar el costo de un producto reescribe la ganancia de ventas pasadas; reportes y cortes dejan de ser reproducibles. | **Alta** | Guardar `costo_unitario` en `PedidoItem` al momento de la venta y usar ese snapshot en todos los cálculos históricos. | Abierto |
 | H-05 | Ganancias / Bolirana | Los cargos de Bolirana se cierran como pedidos sin `PedidoItem`; la ganancia solo suma líneas de producto. | La ganancia del turno/reporte omite los ingresos por Bolirana (se subestima). | **Media** | Incluir los pedidos de cargo con costo 0 o definir explícitamente que Bolirana no forma parte de la ganancia. | Abierto |
 | H-06 | Mesas/Barras / Numeración | Crear una barra cuyas posiciones (`numero * 100 + posición`) choquen con mesas existentes puede provocar un `IntegrityError` no controlado. | Error 500 al crear la barra; numeración inconsistente. | **Media** | Validar todas las posiciones generadas antes de insertar y devolver `400` con un mensaje claro. | Abierto |
-| H-07 | Auditoría / Trazabilidad | No hay registro de cambios sensibles: permisos, precios, eliminaciones, pagos y cierres. | Sin evidencia para investigar abusos o errores; difícil conciliar caja. | **Media** | Tabla de auditoría con usuario, acción, entidad, valores anteriores/nuevos y fecha. | Abierto |
+| H-07 | Auditoría / Trazabilidad | No hay registro de cambios sensibles: permisos, precios, eliminaciones, pagos y cierres. | Sin evidencia para investigar abusos o errores; difícil conciliar caja. | **Media** | Tabla de auditoría con usuario, acción, entidad, valores anteriores/nuevos y fecha. | Resuelto: tabla `auditoria` y eventos en usuarios, configuración, inventario, categorías, mesas, pedidos, cuentas, caja y Bolirana |
 | H-08 | Exportaciones CSV | Los CSV de Historial y Reportes no neutralizan fórmulas de hoja de cálculo. | Un nombre de producto/cliente que empiece por `=`, `+`, `-` o `@` puede ejecutar una fórmula al abrir el archivo en Excel. | **Media** | Anteponer `'` a celdas que empiecen por esos caracteres y agregar prueba. | Abierto |
-| H-09 | Login | No hay límite de intentos, bloqueo temporal ni rate limiting; la clave inicial es `1234`. | Fuerza bruta o acceso con credenciales por defecto. | **Media** | Rate limiting, bloqueo progresivo, obligar cambio de clave inicial y registrar intentos fallidos. | Abierto |
-| H-10 | Pedidos / Identidad | `usuario_id` viaja en query/body y se usa para autorizar `editar_cantidades` y atribuir cierres. | Un Bartender puede enviar el id de un Administrador y saltarse la restricción de cantidades o atribuir ventas a otro. | **Media** | Derivar el usuario de la sesión y no confiar en ids enviados por el cliente para autorización. | Abierto |
+| H-09 | Login | No hay límite de intentos, bloqueo temporal ni rate limiting; la clave inicial es `1234`. | Fuerza bruta o acceso con credenciales por defecto. | **Media** | Rate limiting, bloqueo progresivo, obligar cambio de clave inicial y registrar intentos fallidos. | Resuelto: bloqueo tras 5 intentos/15 min, auditoría y cambio obligatorio de la clave inicial |
+| H-10 | Pedidos / Identidad | `usuario_id` viaja en query/body y se usa para autorizar `editar_cantidades` y atribuir cierres. | Un Bartender puede enviar el id de un Administrador y saltarse la restricción de cantidades o atribuir ventas a otro. | **Media** | Derivar el usuario de la sesión y no confiar en ids enviados por el cliente para autorización. | Resuelto: identidad, rol y permisos se derivan de la sesión; los ids del cliente se ignoran para autorizar |
 | H-11 | Mesas/Barras / Concurrencia | Dos eliminaciones simultáneas de la misma mesa/barra pueden competir entre la validación y el borrado. | Un usuario recibe un error confuso; riesgo bajo de corrupción. | **Baja** | Bloquear la fila o serializar la operación con transacción y `SELECT ... FOR UPDATE`. | Aceptado / pendiente |
 | H-12 | Mesas/Barras / Rol | El Bartender puede crear y eliminar mesas/barras (comportamiento existente). | Puede eliminar la mesa más alta por error operativo. | **Baja** | Decidir si la gestión de mesas debe ser solo de Administrador; si sí, añadir guarda y ocultar botones. | Decisión pendiente |
 | H-13 | Superficie expuesta | `/docs` y mensajes de error detallados quedan accesibles en producción. | Divulgación de estructura interna y rutas. | **Baja** | Deshabilitar `/docs` en producción o protegerlo; unificar errores 500. | Abierto |
@@ -175,14 +177,16 @@ El login valida usuario y clave y devuelve el usuario, pero no emite un token. E
 
 #### H-03. Claves foráneas históricas al eliminar mesas/barras
 
-La eliminación de una mesa/barra pone `Pedido.mesa_id = NULL` y conserva la etiqueta histórica, pero no hace lo mismo con:
+**Estado:** resuelto en código y probado en SQLite y PostgreSQL 18 local; falta repetir la validación en Neon con credenciales reales.
+
+La eliminación de una mesa/barra pone `Pedido.mesa_id = NULL` y conserva la etiqueta histórica, pero no hacía lo mismo con:
 
 - `Division.mesa_id` (`nullable=False`).
 - `ParticipanteBolirana.mesa_id` y `origen_mesa_id`.
 
-En SQLite las claves foráneas no se aplican por defecto, por lo que las pruebas pasan. En Neon PostgreSQL sí se aplican: si la mesa/barra más alta tiene una división pagada o participó en una partida de Bolirana, el `DELETE` puede fallar con un error de integridad.
+En SQLite las claves foráneas no se aplican por defecto, por lo que las pruebas pasaban. En Neon PostgreSQL sí se aplican: si la mesa/barra más alta tenía una división pagada o participó en una partida de Bolirana, el `DELETE` podía fallar con un error de integridad.
 
-**Recomendación:** migrar `Division.mesa_id` a nullable y ponerlo en `NULL` antes de borrar; hacer lo mismo con las referencias de Bolirana o agregar una etiqueta histórica. Añadir una prueba contra PostgreSQL con FKs activas. Como mitigación inmediata, se puede bloquear el borrado con un mensaje claro si existen esas referencias, pero eso impediría reutilizar la regla en mesas con historial.
+**Implementación:** `Division.mesa_id` ahora es nullable y conserva `mesa_numero_historico`/`mesa_etiqueta_historica`. `ParticipanteBolirana` guarda el número y la etiqueta de su mesa y de su origen antes del borrado. `eliminar_mesa` limpia todas esas referencias y hace `flush` antes del `DELETE`. La migración quita el `NOT NULL` en PostgreSQL con `ALTER COLUMN` y reconstruye la tabla en SQLite conservando datos, claves foráneas e índices. SQLite activa ahora `PRAGMA foreign_keys=ON`. Los tickets de división y la configuración anterior de Bolirana usan los campos históricos cuando la mesa ya no existe.
 
 #### H-04. Costo histórico no congelado
 
@@ -224,7 +228,7 @@ Los cargos de Bolirana se materializan como pedidos cerrados con `concepto` y `t
 
 **Limitaciones de la validación**
 
-- No se ejecutó contra una instancia PostgreSQL/Neon real; H-03 requiere esa prueba.
+- No se ejecutó contra Neon real. H-03 se validó después en PostgreSQL 18 local (sección 12.4); falta repetirlo con las credenciales de Neon.
 - No hubo prueba visual automatizada en navegador; la validación de UI fue por revisión de código, TypeScript y build.
 - No se probaron eliminaciones concurrentes (H-11).
 - No se probó la migración sobre una base productiva con datos históricos.
@@ -236,7 +240,7 @@ Los cargos de Bolirana se materializan como pedidos cerrados con `concepto` y `t
 ### Antes de publicar
 
 1. Configurar `CORS_ORIGINS` con los orígenes exactos y revisar `allow_private_network` (H-02).
-2. Verificar en PostgreSQL/Neon el borrado de una mesa/barra con divisiones pagadas y con historial de Bolirana (H-03).
+2. Verificar en Neon el borrado de una mesa/barra con divisiones pagadas y con historial de Bolirana (H-03 ya validado en PostgreSQL 18 local).
 3. Hacer respaldo de la base y probar la migración de `mostrar_ganancias` en un entorno de ensayo.
 4. Definir si el Bartender debe poder crear/eliminar mesas y barras (H-12).
 
@@ -293,4 +297,114 @@ Los cargos de Bolirana se materializan como pedidos cerrados con `concepto` y `t
 
 Las dos reglas solicitadas están implementadas con validación en backend, reflejo en frontend y pruebas de integración. El Administrador conserva acceso financiero total; el Bartender lo tiene solo cuando el Administrador habilita `mostrar_ganancias`, y por defecto no recibe ganancias, utilidades, márgenes ni precios de compra.
 
-La aplicación sigue teniendo una deuda estructural de seguridad: **la API no autentica sesiones**. Mientras esa brecha exista, las guardas de permisos deben entenderse como control operativo y de interfaz, no como garantía frente a un cliente malicioso. Los hallazgos H-01, H-02 y H-03 son los bloqueantes recomendados antes de considerar estos cambios listos para producción.
+La aplicación sigue teniendo una deuda estructural de seguridad: **la API no autentica sesiones**. Mientras esa brecha exista, las guardas de permisos deben entenderse como control operativo y de interfaz, no como garantía frente a un cliente malicioso. H-01 continúa siendo el bloqueante principal antes de considerar estos cambios listos para producción; H-03 quedó resuelto en código y solo resta validarlo en PostgreSQL.
+
+---
+
+## 9. Actualización 07/12/2026 — Bloque 1
+
+Se cerraron las fugas operativas de bajo riesgo detectadas en la revisión:
+
+- `POST /api/caja/abrir` ya no asume `usuario_id=1`; el parámetro es obligatorio.
+- Abrir turno y crear pedidos rechazan usuarios inactivos.
+- `GET /api/usuarios/{id}` solo permite la ficha propia al Bartender; el Administrador conserva acceso total.
+- Una categoría duplicada al crear o renombrar responde `409` en lugar de `500`.
+- Sin `CORS_ORIGINS`, el backend solo acepta localhost, red privada y `capacitor://localhost`; el comodín `*` se ignora.
+- El frontend tiene un `ErrorBoundary` global para evitar pantallas en blanco.
+
+**Validación:** 41/41 pruebas de backend, `tsc --noEmit` sin errores y build de producción correcto (`main.e34768b6.js`).
+
+---
+
+## 10. Actualización 07/12/2026 — Bloque 2
+
+Se completaron las mejoras de integridad y rendimiento de bajo riesgo:
+
+- **Stock sin sobrescritura:** editar un producto ya no asigna el stock absoluto del formulario. El frontend envía `stock_delta` calculado contra el stock cargado y el backend lo aplica sobre el valor actual con bloqueo de fila; un campo `stock` de clientes anteriores se ignora. Una venta ocurrida con el formulario abierto ya no se pierde.
+- **Catálogo ligero:** `GET /api/inventario/catalogo` devuelve todos los productos con `id`, `nombre`, `precio`, `stock` y `categoria_id`, sin costos. Historial y Reportes lo usan en lugar de `getProductos({ limite: 500 })`, que truncaba catálogos grandes.
+- **Índices de pedidos:** se agregaron `ix_pedidos_fecha_estado` y `ix_pedidos_mesa_fecha`, con migración idempotente para bases existentes.
+- **SQLite:** se activaron `journal_mode=WAL` y `busy_timeout=5000` para reducir bloqueos con varios clientes locales.
+- **Polling:** Mesas y Bolirana solo se refrescan con la pestaña visible; los permisos del Bartender pasan de cada 5 s a cada 30 s y se pausan al ocultar la pestaña.
+
+**Nota:** en este bloque `PRAGMA foreign_keys=ON` seguía desactivado a la espera de H-03. La sección 11 activa la integridad referencial y documenta la corrección.
+
+**Validación:** 44/44 pruebas de backend, `tsc --noEmit` sin errores y build de producción correcto (`main.aa271a22.js`).
+
+---
+
+## 11. Actualización 07/12/2026 — H-03
+
+Se resolvió el borrado de mesas y barras con historial:
+
+- **`Division.mesa_id` nullable:** una división pagada ya no bloquea el `DELETE` de su mesa/barra. Antes de borrar se guardan `mesa_numero_historico` y `mesa_etiqueta_historica`.
+- **Historial de Bolirana:** `ParticipanteBolirana` conserva el número y la etiqueta de su mesa (`mesa_numero_historico`, `mesa_etiqueta_historica`) y de su cuenta de origen (`origen_mesa_numero_historico`, `origen_etiqueta_historica`). Luego las referencias se ponen en `NULL`.
+- **Tickets e historial:** los tickets de división y la configuración anterior de Bolirana usan las etiquetas históricas cuando la mesa ya no existe.
+- **Migración:** en PostgreSQL se ejecuta `ALTER TABLE divisiones ALTER COLUMN mesa_id DROP NOT NULL`. En SQLite se reconstruye la tabla conservando datos, claves foráneas e índices. La migración es idempotente.
+- **Integridad referencial:** SQLite activa `PRAGMA foreign_keys=ON`. Las pruebas verifican que no quedan referencias huérfanas después del borrado. También se incluye `PartidaBolirana` en la validación de historial al eliminar usuarios, para que un usuario con partidas no provoque un `500` con las FKs activas.
+
+**Pruebas nuevas:** borrado de una mesa con división pagada y partida de Bolirana finalizada, borrado de una barra con división pagada, bloqueo del borrado cuando queda una cuenta pendiente, conservación de etiquetas en tickets/configuración anterior y migración SQLite de `NOT NULL` a nullable con datos y FKs.
+
+**Validación:** 48/48 pruebas de backend, `tsc --noEmit` sin errores y build de producción correcto (`main.aa271a22.js`).
+
+**Pendiente:** repetir el borrado y la migración en Neon real. La validación se completó en una instancia PostgreSQL 18 local (ver sección 12.4).
+
+---
+
+## 12. Actualización 08/12/2026 — Bloque 3
+
+Se cerraron la autenticación de sesión (H-01/H-10), la auditoría de acciones sensibles (H-07), el bloqueo de intentos de login y el cambio obligatorio de la clave inicial (H-09).
+
+### 12.1. Sesión firmada y autorización server-side
+
+- **Token opaco:** `POST /api/usuarios/login` devuelve un token aleatorio (`secrets.token_urlsafe(32)`). El cliente lo envía como `Authorization: Bearer <token>`; en la tabla `sesiones` solo se guarda su hash SHA-256, nunca el token en claro.
+- **Duración:** 12 horas por defecto, configurable con `SESION_HORAS` (mínimo 1). Las sesiones vencidas se eliminan de forma oportunista al crear una nueva.
+- **Middleware global:** toda la API (`/api/*`) exige una sesión válida salvo `POST /api/usuarios/login` y las peticiones `OPTIONS`. Sin token responde `401`; con el usuario desactivado responde `403`.
+- **Identidad desde la sesión:** el middleware resuelve usuario, rol y permisos (`ingreso_stock`, `editar_cantidades`, `mostrar_ganancias`) desde la base y los expone en `request.state.identidad`. `X-Usuario-Id` ya no autoriza ni atribuye operaciones; los `usuario_id` que aún envían algunos cuerpos o parámetros se conservan por compatibilidad y se ignoran para autorización.
+- **Logout:** `POST /api/usuarios/logout` invalida la sesión actual. Desactivar o eliminar un usuario y cambiar su clave invalidan todas sus sesiones.
+- **Frontend:** `frontend/src/services/api.ts` adjunta el Bearer, limpia la sesión local y redirige al login ante un `401` fuera del login. Los layouts de Administrador y Bartender cierran la sesión contra la API antes de limpiar el navegador.
+
+### 12.2. Bloqueo de login y cambio obligatorio de la clave inicial (H-09)
+
+- Tras **5 intentos fallidos**, el usuario queda bloqueado **15 minutos** y el login responde `429` con `Retry-After`, incluso con la clave correcta.
+- Cada intento fallido, el bloqueo, el login y el logout quedan registrados en `auditoria`.
+- `usuarios.debe_cambiar_clave` marca la cuenta cuando se inicia sesión con la clave inicial `1234` o cuando un Administrador resetea la clave de otro usuario a `1234`. Mientras la marca esté activa, el middleware solo permite `PUT /api/usuarios/{id}/clave` del propio usuario y `POST /api/usuarios/logout`; cualquier otra ruta responde `403` con `"Debes cambiar la clave inicial antes de continuar."`.
+- La nueva clave propia no puede ser `1234`. Al cambiarla se invalidan todas las sesiones, se limpia la marca y el usuario debe iniciar sesión de nuevo.
+- El frontend redirige a `/cambiar-clave` desde el login y desde los guards de Administrador/Bartender. Si `ADMIN_PASSWORD` se define al crear una base nueva, `Admin` nace con esa clave fuerte y sin cambio obligatorio.
+
+### 12.3. Auditoría (H-07)
+
+La tabla `auditoria` guarda usuario, acción, entidad, id de entidad, datos anteriores y nuevos, fecha e IP. Se registran, entre otras:
+
+- sesiones: login, login fallido, bloqueo y logout;
+- usuarios: creación, edición, cambio de clave, activación/desactivación y eliminación;
+- configuración del negocio y del módulo de Bolirana;
+- inventario y categorías: altas, ediciones, ajustes de stock y eliminaciones;
+- mesas, barras y clientes individuales: creación, edición, liberación, archivado y eliminación;
+- pedidos, ajustes de líneas, cierres y pagos;
+- cuentas: divisiones, alias, pagos por participante/división, cierre general y transferencias;
+- caja: apertura y cierre de turno;
+- Bolirana: administración, inicio/fin de partida, bebidas y cargos.
+
+### 12.4. Pruebas y validación
+
+| Validación | Resultado |
+|---|---|
+| Suite backend | **56/56 OK** (48 anteriores + 8 del Bloque 3) |
+| `npx tsc --noEmit` | OK |
+| `npm run build` | OK; `main.5a200cee.js`, `main.cd84693a.css` |
+| Migración SQLite sobre copia de una base existente | OK: agrega `usuarios.intentos_fallidos`, `usuarios.bloqueado_hasta` y `usuarios.debe_cambiar_clave`, crea `sesiones` y `auditoria`, conserva usuarios/productos/pedidos y no deja FKs rotas |
+| Login/logout sobre la base migrada | OK: login `200`, ruta protegida `200`, logout `200` y token invalidado `401` |
+| H-09 sobre copia de la SQLite local | OK: agrega `usuarios.debe_cambiar_clave`; `Admin`/`1234` entra marcado, `/api/mesas` responde `403`, el cambio invalida la sesión (`401`) y el nuevo login entra sin marca |
+| Migración PostgreSQL 18 local | OK: `ALTER TABLE divisiones ALTER COLUMN mesa_id DROP NOT NULL` idempotente, con datos conservados y 4 FKs hacia `mesas` |
+| H-03 en PostgreSQL 18 local | OK: 3/3 pruebas aplicables (la de SQLite se omite); 0 referencias huérfanas en pedidos, divisiones y participantes; etiquetas históricas conservadas |
+| Neon real | Pendiente: el entorno no tiene `DATABASE_URL` ni credenciales de Neon |
+
+Las 8 pruebas nuevas cubren: API sin token (`401`), login/logout y hash del token, suplantación por cabecera/cuerpo ignorada, bloqueo tras 5 fallos con `Retry-After`, auditoría de inventario, desactivación de usuario, cambio de clave y cambio obligatorio de la clave inicial (bloqueo `403`, rechazo de `1234`, invalidación de la sesión y login posterior sin la marca).
+
+### 12.5. Estado de hallazgos
+
+- **H-01:** resuelto en código y pruebas con sesión opaca de servidor; pendiente de despliegue.
+- **H-07:** resuelto para las acciones sensibles listadas.
+- **H-10:** resuelto; la identidad y los permisos ya no dependen de ids del cliente.
+- **H-09:** resuelto; el cambio de la clave inicial es obligatorio y está cubierto por pruebas.
+- **H-03:** validado en SQLite y PostgreSQL 18 local; pendiente repetir la validación en Neon real.

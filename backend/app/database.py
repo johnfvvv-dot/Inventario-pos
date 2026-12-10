@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
 
@@ -121,6 +121,22 @@ else:
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL, connect_args=connect_args, **engine_options
 )
+
+if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
+
+    @event.listens_for(engine, "connect")
+    def _configurar_sqlite(dbapi_connection, _connection_record) -> None:
+        """Activa integridad referencial, WAL y espera ante bloqueos.
+
+        H-03 dejó nullable ``divisiones.mesa_id`` y el borrado de mesas limpia
+        las referencias históricas antes del DELETE, por lo que las claves
+        foráneas ya pueden validarse también en SQLite.
+        """
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

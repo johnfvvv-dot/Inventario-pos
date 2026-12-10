@@ -7,6 +7,7 @@ import "./App.css";
 import AdminLayout from "./layouts/AdminLayout";
 import BartenderLayout from "./layouts/BartenderLayout";
 import LoginPage from "./pages/LoginPage";
+import CambiarClaveInicialPage from "./pages/CambiarClaveInicialPage";
 import InventarioPage from "./pages/InventarioPage";
 import MesasPage from "./pages/MesasPage";
 import PedidoMesaPage from "./pages/PedidoMesaPage";
@@ -21,6 +22,9 @@ import BoliranaPage from "./pages/BoliranaPage";
 function RutaAdmin({ children }: { children: ReactNode }) {
   const usuario = JSON.parse(localStorage.getItem("user") || "{}");
   const location = useLocation();
+  if (usuario?.debe_cambiar_clave) {
+    return <Navigate to="/cambiar-clave" replace />;
+  }
   if (usuario?.rol === "admin") return <>{children}</>;
   return (
     <Navigate
@@ -34,6 +38,9 @@ function RutaAdmin({ children }: { children: ReactNode }) {
 /** El panel operativo es exclusivo del Bartender. */
 function RutaBartender({ children }: { children: ReactNode }) {
   const usuario = JSON.parse(localStorage.getItem("user") || "{}");
+  if (usuario?.debe_cambiar_clave) {
+    return <Navigate to="/cambiar-clave" replace />;
+  }
   if (usuario?.rol === "bartender") return <>{children}</>;
   return <Navigate to={usuario?.rol === "admin" ? "/admin" : "/"} replace />;
 }
@@ -43,6 +50,7 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<LoginPage />} />
+        <Route path="/cambiar-clave" element={<CambiarClaveInicialPage />} />
 
         <Route
           path="/admin"

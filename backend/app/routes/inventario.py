@@ -1,11 +1,12 @@
 """Endpoints para gestión de inventario de productos (con búsqueda y paginación)."""
 
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.auditoria_servicio import registrar_auditoria
 from app.database import get_db
 from app.models import ParticipanteItem, PedidoItem, Producto
 from app.permisos import (
@@ -15,6 +16,7 @@ from app.permisos import (
     puede_ver_ganancias,
 )
 from app.schemas import (
+    ProductoCatalogoOut,
     ProductoCreate,
     ProductoFiltroOut,
     ProductoOut,
@@ -58,6 +60,20 @@ def crear_producto(
         categoria_id=datos.categoria_id,
     )
     db.add(nuevo_producto)
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_producto",
+        entidad="producto",
+        entidad_id=nuevo_producto.id,
+        despues={
+            "nombre": nuevo_producto.nombre,
+            "precio": nuevo_producto.precio,
+            "precio_compra": nuevo_producto.precio_compra,
+            "stock": nuevo_producto.stock,
+        },
+    )
     db.commit()
     db.refresh(nuevo_producto)
     return _producto_out(nuevo_producto, True)
@@ -114,6 +130,20 @@ def listar_productos(
     )
 
 
+@router.get("/catalogo", response_model=List[ProductoCatalogoOut])
+def listar_catalogo(db: Session = Depends(get_db)):
+    """Catálogo completo y ligero para filtros y reportes.
+
+    No aplica el límite de 500 de la vista paginada y no expone costos ni
+    descripciones. Se usa en Historial y Reportes para traducir productos.
+    """
+    return (
+        db.query(Producto)
+        .order_by(Producto.nombre, Producto.id)
+        .all()
+    )
+
+
 @router.put("/{producto_id}/stock", response_model=ProductoOut)
 def actualizar_stock(
     producto_id: int,
@@ -123,11 +153,26 @@ def actualizar_stock(
 ):
     """Actualizar stock de un producto (solo Administrador)."""
     exigir_admin(db, solicitante_id)
-    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    producto = (
+        db.query(Producto)
+        .filter(Producto.id == producto_id)
+        .with_for_update()
+        .first()
+    )
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
+    stock_anterior = producto.stock
     producto.stock = datos.nuevo_stock
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="actualizar_stock",
+        entidad="producto",
+        entidad_id=producto.id,
+        antes={"stock": stock_anterior},
+        despues={"stock": producto.stock},
+    )
     db.commit()
     db.refresh(producto)
     return _producto_out(producto, True)
@@ -156,11 +201,26 @@ def ajustar_stock(
             detail="El Bartender solo puede ingresar stock, no descontarlo.",
         )
 
-    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    producto = (
+        db.query(Producto)
+        .filter(Producto.id == producto_id)
+        .with_for_update()
+        .first()
+    )
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
+    stock_anterior = producto.stock
     producto.stock = max(0, producto.stock + datos.delta)
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="ajustar_stock",
+        entidad="producto",
+        entidad_id=producto.id,
+        antes={"stock": stock_anterior},
+        despues={"stock": producto.stock, "delta": datos.delta},
+    )
     db.commit()
     db.refresh(producto)
     return _producto_out(
@@ -177,16 +237,44 @@ def actualizar_producto(
 ):
     """Editar un producto (solo Administrador)."""
     exigir_admin(db, solicitante_id)
-    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    producto = (
+        db.query(Producto)
+        .filter(Producto.id == producto_id)
+        .with_for_update()
+        .first()
+    )
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
+    antes = {
+        "nombre": producto.nombre,
+        "precio": producto.precio,
+        "precio_compra": producto.precio_compra,
+        "stock": producto.stock,
+        "categoria_id": producto.categoria_id,
+    }
     producto.nombre = datos.nombre
     producto.descripcion = datos.descripcion
     producto.precio = datos.precio
     producto.precio_compra = datos.precio_compra
-    producto.stock = datos.stock
     producto.categoria_id = datos.categoria_id
+    if datos.stock_delta:
+        producto.stock = max(0, producto.stock + datos.stock_delta)
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="actualizar_producto",
+        entidad="producto",
+        entidad_id=producto.id,
+        antes=antes,
+        despues={
+            "nombre": producto.nombre,
+            "precio": producto.precio,
+            "precio_compra": producto.precio_compra,
+            "stock": producto.stock,
+            "categoria_id": producto.categoria_id,
+        },
+    )
     db.commit()
     db.refresh(producto)
     return _producto_out(producto, True)
@@ -223,6 +311,14 @@ def eliminar_producto(
         )
 
     nombre = producto.nombre
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="eliminar_producto",
+        entidad="producto",
+        entidad_id=producto.id,
+        antes={"nombre": nombre, "precio": producto.precio},
+    )
     db.delete(producto)
     db.commit()
     return {"message": f"Producto {nombre} eliminado"}

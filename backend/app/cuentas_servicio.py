@@ -209,6 +209,17 @@ def alias_existente_en_cuenta(
     return query.first()
 
 
+def _guardar_origen_division(
+    pedido: Pedido, division: Optional[Division], mesa: Optional[Mesa]
+) -> None:
+    """Conserva el origen del cobro aunque la mesa ya se haya eliminado."""
+    if mesa is not None:
+        pedido.guardar_origen(mesa)
+    elif division is not None:
+        pedido.mesa_numero_historico = division.mesa_numero_historico
+        pedido.mesa_etiqueta_historica = division.mesa_etiqueta_historica
+
+
 def registrar_pago_participante(
     db: Session,
     participante: Participante,
@@ -276,8 +287,7 @@ def registrar_pago_participante(
             es_pago_division=1,
             usuario_cierre_id=usuario_cierre_id or division.usuario_id,
         )
-        if mesa is not None:
-            pedido_pago.guardar_origen(mesa)
+        _guardar_origen_division(pedido_pago, division, mesa)
         db.add(pedido_pago)
         db.flush()
 
@@ -320,8 +330,7 @@ def registrar_pago_participante(
             bolirana_bebidas=cargo.bolirana_bebidas,
             bolirana_partida_id=cargo.bolirana_partida_id,
         )
-        if mesa is not None:
-            pedido_cargo.guardar_origen(mesa)
+        _guardar_origen_division(pedido_cargo, division, mesa)
         db.add(pedido_cargo)
         db.flush()
         cargo.pedido_id = pedido_cargo.id
