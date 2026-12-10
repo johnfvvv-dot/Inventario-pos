@@ -836,9 +836,10 @@ lista para publicarse en Cloudflare Pages y Render.
 | `SESION_HORAS` | `12` (opcional; duración de la sesión) |
 | `PORT` | Lo inyecta Render; el Dockerfile usa `${PORT:-8000}` |
 
-`CORS_ORIGINS` debe llevar el origen exacto del frontend, sin `/` final. Si se
-publica un dominio nuevo o un preview de Cloudflare Pages, se agrega separado
-por comas y se redeploya el backend.
+`CORS_ORIGINS` debe llevar el origen exacto del frontend, sin `/` final. Los
+previews `<hash>.inventario-pos-bfw.pages.dev` se aceptan automáticamente; si se
+publica un dominio nuevo, se agrega separado por comas y se redeploya el
+backend.
 
 `ADMIN_PASSWORD` se usa al sembrar una base nueva: el script de migración o el
 primer arranque con la base vacía. Permite que `Admin` nazca con una clave
