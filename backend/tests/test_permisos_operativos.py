@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import or_, text  # noqa: E402
 
 from app.database import SessionLocal, engine, tipo_database  # noqa: E402
-from app.main import app, _cors_origins  # noqa: E402
+from app.main import app, _cors_origin_regex, _cors_origins  # noqa: E402
 from app.models import Mesa  # noqa: E402
 from app.routes.mesas import MENSAJE_ELIMINACION_ORDENADA  # noqa: E402
 from tests._sesion import (  # noqa: E402
@@ -468,6 +468,25 @@ class PermisosOperativosTest(unittest.TestCase):
             {"CORS_ORIGINS": "*, https://ejemplo.com/"},
         ):
             self.assertEqual(_cors_origins(), ["https://ejemplo.com"])
+
+        # Los previews del proyecto se aceptan aunque CORS_ORIGINS esté
+        # definido; el dominio de producción sigue viniendo de la variable.
+        with patch.dict(
+            os.environ,
+            {"CORS_ORIGINS": "https://inventario-pos-bfw.pages.dev"},
+        ):
+            regex = _cors_origin_regex()
+            self.assertEqual(
+                _cors_origins(), ["https://inventario-pos-bfw.pages.dev"]
+            )
+        self.assertIsNotNone(regex)
+        self.assertRegex(
+            "https://e706725d.inventario-pos-bfw.pages.dev", regex
+        )
+        self.assertNotRegex(
+            "https://inventario-pos-bfw.pages.dev.evil.com", regex
+        )
+        self.assertNotRegex("https://otro-proyecto.pages.dev", regex)
 
     def test_11_edicion_no_sobrescribe_stock_y_catalogo_es_completo(self):
         respuesta = self.client.post(

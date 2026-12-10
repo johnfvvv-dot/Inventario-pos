@@ -83,11 +83,22 @@ def _cors_origins() -> list[str]:
     ]
 
 
+# Cloudflare Pages crea una URL inmutable por despliegue
+# (``<hash>.inventario-pos-bfw.pages.dev``). El dominio de producción se
+# configura en ``CORS_ORIGINS``; este patrón habilita únicamente los previews
+# del proyecto y evita abrir CORS a otros sitios.
+REGEX_PREVIEW_PAGES = (
+    r"^https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+    r"\.inventario-pos-bfw\.pages\.dev$"
+)
+
+
 def _cors_origin_regex() -> Optional[str]:
-    """En desarrollo acepta localhost y direcciones de la red privada.
+    """Acepta el entorno local y los previews de Cloudflare Pages.
 
     Cubre el frontend local, la IP LAN que usa la APK y los previews servidos
-    desde la misma red. No se aplica cuando ``CORS_ORIGINS`` está definido.
+    desde la misma red. Los previews del proyecto se aceptan también cuando
+    ``CORS_ORIGINS`` está definido, porque su URL cambia en cada despliegue.
     """
     origenes = [
         origen
@@ -95,13 +106,14 @@ def _cors_origin_regex() -> Optional[str]:
         if origen.strip() and origen.strip() != "*"
     ]
     if origenes:
-        return None
+        return REGEX_PREVIEW_PAGES
     return (
         r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|"
         r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
         r"192\.168\.\d{1,3}\.\d{1,3}|"
         r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})"
         r"(?::\d+)?$"
+        r"|" + REGEX_PREVIEW_PAGES
     )
 
 
