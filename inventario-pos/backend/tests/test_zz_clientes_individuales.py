@@ -12,6 +12,7 @@ from tests import _entorno  # noqa: F401,E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+from tests._sesion import autenticar  # noqa: E402
 
 
 class ClientesIndividualesTest(unittest.TestCase):
@@ -19,8 +20,8 @@ class ClientesIndividualesTest(unittest.TestCase):
     def setUpClass(cls):
         cls.client_ctx = TestClient(app)
         cls.client = cls.client_ctx.__enter__()
-        # Las pruebas actúan como Administrador salvo que envíen otra cabecera.
-        cls.client.headers.update({"X-Usuario-Id": "1"})
+        # Las pruebas actúan como Administrador salvo que usen otra sesión.
+        autenticar(cls.client)
         # La suite completa puede dejar un turno abierto de otro módulo.
         turno = cls.client.get("/api/caja/turno-actual")
         if not (turno.status_code == 200 and turno.json()):

@@ -313,10 +313,10 @@ export default function HistorialPage() {
     (async () => {
       try {
         const [p, m]: any = await Promise.all([
-          api.getProductos({ limite: 500 }),
+          api.getCatalogoProductos(),
           api.getMesas(),
         ]);
-        setProductos(p.items);
+        setProductos(p);
         setMesas(m);
       } catch (err: any) {
         setError(err.message);

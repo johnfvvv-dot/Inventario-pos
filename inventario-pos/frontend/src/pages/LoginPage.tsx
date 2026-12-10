@@ -12,6 +12,7 @@ export default function LoginPage() {
   const [cargando, setCargando] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const mensaje = (location.state as any)?.mensaje;
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -21,6 +22,10 @@ export default function LoginPage() {
     try {
       const sesion: any = await api.login(usuario.trim(), password);
       localStorage.setItem("user", JSON.stringify(sesion));
+      if (sesion.debe_cambiar_clave) {
+        navigate("/cambiar-clave", { replace: true });
+        return;
+      }
       const desde = (location.state as any)?.from;
       if (sesion.rol === "admin") {
         const destino =
@@ -77,6 +82,7 @@ export default function LoginPage() {
           </button>
 
           {error && <p className="error-msg">{error}</p>}
+          {mensaje && <p className="success-msg">{mensaje}</p>}
         </form>
 
         <p className="muted api-version">Inventario POS v{APP_VERSION}</p>

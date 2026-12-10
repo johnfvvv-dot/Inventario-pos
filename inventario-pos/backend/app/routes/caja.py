@@ -11,7 +11,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.boliranas_servicio import hay_partidas_activas, modulo_habilitado
 from app.database import get_db
-from app.permisos import id_solicitante, puede_ver_ganancias
+from app.permisos import (
+    exigir_usuario_activo,
+    id_solicitante,
+    puede_ver_ganancias,
+)
 from app.models import (
     ConfiguracionNegocio,
     Division,
@@ -25,6 +29,7 @@ from app.models import (
     Usuario,
     etiqueta_desde_numero_historico,
 )
+from app.auditoria_servicio import registrar_auditoria
 from app.schemas import (
     AbrirTurnoIn,
     AbrirTurnoOut,
@@ -341,9 +346,7 @@ def _crear_turno(
             status_code=400, detail="Ya hay un turno de caja abierto"
         )
 
-    usuario = db.query(Usuario).filter(Usuario.id == usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    usuario = exigir_usuario_activo(db, usuario_id)
 
     turno = TurnoCaja(
         usuario_id=usuario.id,
@@ -351,6 +354,18 @@ def _crear_turno(
         fondo_inicial=round(float(fondo_inicial), 2),
     )
     db.add(turno)
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=usuario.id,
+        accion="abrir_turno",
+        entidad="turno_caja",
+        entidad_id=turno.id,
+        despues={
+            "fondo_inicial": turno.fondo_inicial,
+            "usuario_id": usuario.id,
+        },
+    )
     db.commit()
     db.refresh(turno)
     return AbrirTurnoOut(
@@ -360,17 +375,30 @@ def _crear_turno(
 
 
 @router.post("/abrir-turno", response_model=AbrirTurnoOut)
-def abrir_turno(datos: AbrirTurnoIn, db: Session = Depends(get_db)):
-    """Abre un turno de caja con el fondo inicial en efectivo."""
-    return _crear_turno(db, datos.usuario_id, datos.fondo_inicial)
+def abrir_turno(
+    datos: AbrirTurnoIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
+    """Abre un turno de caja con el fondo inicial en efectivo.
+
+    El cajero se toma de la sesión; el ``usuario_id`` del cuerpo se ignora.
+    """
+    return _crear_turno(db, solicitante_id, datos.fondo_inicial)
 
 
 @router.post("/abrir", response_model=AbrirTurnoOut)
 def abrir_turno_compatibilidad(
-    usuario_id: int = 1, fondo_inicial: float = 0.0, db: Session = Depends(get_db)
+    fondo_inicial: float = 0.0,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
-    """Alias compatible para clientes anteriores que abren sin cuerpo JSON."""
-    return _crear_turno(db, usuario_id, fondo_inicial)
+    """Alias compatible para clientes anteriores que abren sin cuerpo JSON.
+
+    El cajero se toma de la sesión: un ``usuario_id`` de la URL no puede
+    suplantar a otro usuario.
+    """
+    return _crear_turno(db, solicitante_id, fondo_inicial)
 
 
 @router.post("/cerrar", response_model=TurnoCajaOut)
@@ -442,6 +470,17 @@ def cerrar_turno(
     turno.estado = "cerrado"
     turno.fecha_cierre = ahora_local()
     turno.observaciones = datos.observaciones
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_turno",
+        entidad="turno_caja",
+        entidad_id=turno.id,
+        despues={
+            "observaciones": datos.observaciones,
+            "fondo_inicial": turno.fondo_inicial,
+        },
+    )
     db.commit()
     db.refresh(turno)
     return _turno_out(db, turno, puede_ver_ganancias(db, solicitante_id))
@@ -1066,8 +1105,8 @@ def tickets_turno(
                 ),
                 mesa=_etiqueta_mesa_ticket(
                     division.mesa if division else None,
-                    None,
-                    None,
+                    division.etiqueta_historica if division else None,
+                    division.mesa_numero_historico if division else None,
                 ),
                 fecha_ocupacion=(
                     (division.fecha_ocupacion if division else None)

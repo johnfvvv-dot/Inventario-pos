@@ -1,9 +1,9 @@
 """Endpoints para gestión de mesas y barras."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.boliranas_servicio import (
@@ -11,9 +11,17 @@ from app.boliranas_servicio import (
     exigir_mesa_sin_bolirana,
     mapa_boliranas_activas,
 )
+from app.auditoria_servicio import registrar_auditoria
 from app.clientes_individuales import archivar_cliente_individual
 from app.database import get_db
-from app.models import Division, Mesa, Participante, Pedido
+from app.models import (
+    Division,
+    Mesa,
+    Participante,
+    ParticipanteBolirana,
+    Pedido,
+)
+from app.permisos import id_solicitante
 from app.schemas import (
     BarraCreate,
     ClienteIndividualCreate,
@@ -98,7 +106,11 @@ def _resumen_cuenta(db: Session, mesas: List[Mesa]):
 
 
 @router.post("/", response_model=MesaOut, status_code=201)
-def crear_mesa(datos: MesaCreate, db: Session = Depends(get_db)):
+def crear_mesa(
+    datos: MesaCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Crear nueva mesa."""
     existente = db.query(Mesa).filter(Mesa.numero == datos.numero).first()
     if existente:
@@ -111,6 +123,15 @@ def crear_mesa(datos: MesaCreate, db: Session = Depends(get_db)):
         tipo="mesa",
     )
     db.add(nueva_mesa)
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_mesa",
+        entidad="mesa",
+        entidad_id=nueva_mesa.id,
+        despues={"numero": nueva_mesa.numero, "tipo": "mesa"},
+    )
     db.commit()
     db.refresh(nueva_mesa)
     return nueva_mesa
@@ -118,7 +139,9 @@ def crear_mesa(datos: MesaCreate, db: Session = Depends(get_db)):
 
 @router.post("/individual", response_model=MesaOut, status_code=201)
 def crear_cliente_individual(
-    datos: ClienteIndividualCreate, db: Session = Depends(get_db)
+    datos: ClienteIndividualCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
     """Crea un cliente individual: cuenta personal sin mesa ni barra física.
 
@@ -161,13 +184,26 @@ def crear_cliente_individual(
         fecha_ocupacion=ahora_local(),
     )
     db.add(cliente)
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_cliente_individual",
+        entidad="mesa",
+        entidad_id=cliente.id,
+        despues={"numero": cliente.numero, "nombre": cliente.nombre},
+    )
     db.commit()
     db.refresh(cliente)
     return cliente
 
 
 @router.post("/barra", response_model=List[MesaOut], status_code=201)
-def crear_barra(datos: BarraCreate, db: Session = Depends(get_db)):
+def crear_barra(
+    datos: BarraCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Crea una barra con una cuenta por cada posicion (cliente).
 
     Ej: Barra 2 con capacidad 3 genera 3 cuentas del grupo "Barra 2",
@@ -202,6 +238,20 @@ def crear_barra(datos: BarraCreate, db: Session = Depends(get_db)):
         db.add(mesa)
         creadas.append(mesa)
 
+    db.flush()
+    for mesa in creadas:
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="crear_barra",
+            entidad="mesa",
+            entidad_id=mesa.id,
+            despues={
+                "numero": mesa.numero,
+                "grupo": mesa.grupo,
+                "posicion": mesa.posicion,
+            },
+        )
     db.commit()
     for mesa in creadas:
         db.refresh(mesa)
@@ -474,7 +524,11 @@ def liberar_mesa(mesa_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/{mesa_id}")
-def eliminar_mesa(mesa_id: int, db: Session = Depends(get_db)):
+def eliminar_mesa(
+    mesa_id: int,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Elimina una mesa completa o una barra completa.
 
     La tarjeta de una barra representa el grupo entero: al eliminarla se
@@ -544,13 +598,23 @@ def eliminar_mesa(mesa_id: int, db: Session = Depends(get_db)):
     if (mesa.tipo or "mesa") == "individual":
         nombre = mesa.nombre
         archivar_cliente_individual(db, mesa)
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="archivar_cliente_individual",
+            entidad="mesa",
+            entidad_id=mesa.id,
+            antes={"numero": mesa.numero, "nombre": nombre},
+        )
         db.commit()
         return {
             "message": f"Cliente individual '{nombre}' eliminado",
             "mesa": mesa.numero,
         }
 
-    # Historial: cada pedido conserva el numero y la etiqueta del puesto
+    # Historial: cada pedido y división conserva el numero y la etiqueta del
+    # puesto antes de perder la referencia. Así los tickets de divisiones y el
+    # historial de Bolirana siguen mostrando "Mesa N" o "Barra N".
     numeros = {m.id: m.numero for m in mesas}
     etiquetas = {m.id: m.etiqueta_historial() for m in mesas}
     pedidos = db.query(Pedido).filter(Pedido.mesa_id.in_(ids)).all()
@@ -559,14 +623,65 @@ def eliminar_mesa(mesa_id: int, db: Session = Depends(get_db)):
         pedido.mesa_etiqueta_historica = etiquetas.get(pedido.mesa_id)
         pedido.mesa_id = None
 
+    divisiones = db.query(Division).filter(Division.mesa_id.in_(ids)).all()
+    for division in divisiones:
+        if division.mesa_id in numeros:
+            division.mesa_numero_historico = numeros[division.mesa_id]
+            division.mesa_etiqueta_historica = etiquetas[division.mesa_id]
+            division.mesa_id = None
+
+    participantes_bolirana = (
+        db.query(ParticipanteBolirana)
+        .filter(
+            or_(
+                ParticipanteBolirana.mesa_id.in_(ids),
+                ParticipanteBolirana.origen_mesa_id.in_(ids),
+            )
+        )
+        .all()
+    )
+    for participante in participantes_bolirana:
+        if participante.mesa_id in numeros:
+            participante.mesa_numero_historico = numeros[participante.mesa_id]
+            participante.mesa_etiqueta_historica = etiquetas[participante.mesa_id]
+            participante.mesa_id = None
+        if participante.origen_mesa_id in numeros:
+            participante.origen_mesa_numero_historico = numeros[
+                participante.origen_mesa_id
+            ]
+            participante.origen_etiqueta_historica = etiquetas[
+                participante.origen_mesa_id
+            ]
+            participante.origen_mesa_id = None
+
+    # Las referencias deben quedar en NULL antes del DELETE para que las
+    # claves foráneas de SQLite/PostgreSQL no rechacen el borrado.
+    db.flush()
+
     if es_barra:
         numero_barra = mesas[0].numero // 100
         grupo = mesa.grupo
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="eliminar_barra",
+            entidad="barra",
+            entidad_id=numero_barra,
+            antes={"grupo": grupo, "plazas": len(mesas)},
+        )
         db.query(Mesa).filter(Mesa.id.in_(ids)).delete(synchronize_session=False)
         db.commit()
         return {"message": f"Barra '{grupo}' eliminada", "mesa": numero_barra}
 
     numero = mesa.numero
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="eliminar_mesa",
+        entidad="mesa",
+        entidad_id=mesa.id,
+        antes={"numero": numero, "tipo": mesa.tipo or "mesa"},
+    )
     db.delete(mesa)
     db.commit()
     return {"message": f"Mesa {numero} eliminada", "mesa": numero}

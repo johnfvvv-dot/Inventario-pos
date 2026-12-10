@@ -14,6 +14,7 @@ import DivisionModal from "../components/DivisionModal";
 import TransferirModal from "../components/TransferirModal";
 import TurnoRequeridoAviso from "../components/TurnoRequeridoAviso";
 import Icon from "../components/Icon";
+import { usePollingVisible } from "../hooks/usePollingVisible";
 
 interface Posicion {
   id: number;
@@ -84,11 +85,8 @@ export default function MesasPage() {
     cargarMesas();
   }, []);
 
-  /* Sincronización en vivo: refresca el estado de las mesas periódicamente */
-  useEffect(() => {
-    const intervalo = setInterval(cargarMesas, 15000);
-    return () => clearInterval(intervalo);
-  }, []);
+  /* Sincronización en vivo: refresca mesas solo con la pestaña visible. */
+  usePollingVisible(cargarMesas, 15000);
 
   const crearMesa = async (e: FormEvent) => {
     e.preventDefault();

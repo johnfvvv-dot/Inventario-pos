@@ -442,9 +442,12 @@ el campo `usuario` al endpoint `POST /api/usuarios/login`.
 |---|---|---|
 | `Admin` | `1234` | Administrador |
 
-> `1234` es solo la clave inicial de una instalación local nueva. El despliegue
-> público usa claves fuertes para `Admin` y `Yeison`; cámbialas desde
-> **Usuarios → Cambiar clave** si alguna vez se comparten.
+> `1234` es solo la clave inicial de una instalación local nueva. En el primer
+> ingreso el sistema **obliga a reemplazarla** antes de operar. Si al crear una
+> base nueva se define `ADMIN_PASSWORD`, `Admin` nace con esa clave fuerte y no
+> se le exige el cambio. El despliegue público usa claves fuertes para `Admin`
+> y `Yeison`; cámbialas desde **Usuarios → Cambiar clave** si alguna vez se
+> comparten.
 
 ### Permisos
 
@@ -460,8 +463,35 @@ el campo `usuario` al endpoint `POST /api/usuarios/login`.
 | Usuarios (crear, roles, claves, permisos) | ✅ | ❌ |
 
 El acceso a las rutas de administración está restringido en la interfaz: un
-Bartender que intente abrir `/admin` es redirigido a su propio panel. La API
-local no usa tokens; el control de roles es de interfaz.
+Bartender que intente abrir `/admin` es redirigido a su propio panel.
+
+### Sesión y autorización server-side
+
+El login (`POST /api/usuarios/login`) devuelve un token de sesión aleatorio.
+El frontend lo guarda junto al usuario y lo envía en cada petición como
+`Authorization: Bearer <token>`. El backend guarda **solo el hash SHA-256** del
+token en la tabla `sesiones` y valida en cada petición:
+
+- que la sesión exista y no haya expirado (`SESION_HORAS`, 12 por defecto);
+- que el usuario siga activo;
+- el rol y los permisos actuales (`ingreso_stock`, `editar_cantidades`,
+  `mostrar_ganancias`) desde la base, no desde `X-Usuario-Id` ni desde ids del
+  cuerpo.
+
+`POST /api/usuarios/logout` invalida la sesión actual. Desactivar un usuario,
+eliminarlo o cambiarle la clave invalida todas sus sesiones. Los `usuario_id`
+que todavía envían algunos formularios se conservan por compatibilidad, pero
+**no se usan para autorizar** ni para atribuir ventas.
+
+Tras 5 intentos fallidos de login, el usuario queda bloqueado 15 minutos y la
+API responde `429` con `Retry-After`. Cada intento fallido, bloqueo, login y
+logout queda en la tabla `auditoria`.
+
+Si la cuenta conserva la clave inicial `1234` (o un Administrador resetea su
+clave a `1234`), el backend marca `debe_cambiar_clave` y solo permite cambiar la
+clave propia o cerrar sesión; cualquier otra ruta responde `403`. El frontend
+redirige a `/cambiar-clave`, la nueva clave no puede ser `1234` y, al guardarla,
+se invalidan las sesiones y se vuelve al login.
 
 ### Ingreso de stock del Bartender
 
@@ -475,7 +505,7 @@ El Administrador decide qué Bartenders pueden cargar stock desde
 apagado por defecto) y se aplica por usuario. Cuando está habilitado, la vista
 del Bartender muestra la columna con un campo numérico y el botón verde
 **"Agregar"**; la cantidad se suma al stock existente y se refleja al instante.
-El Bartender consulta su permiso cada 5 segundos, por lo que los cambios del
+El Bartender consulta su permiso cada 30 segundos, por lo que los cambios del
 Administrador aparecen sin recargar la página (también se actualizan al volver
 a la ventana). El Administrador mantiene la columna siempre activa, con el
 mismo botón **"Agregar"** y los ajustes de una unidad.
@@ -489,9 +519,11 @@ sobrescribir cambios concurrentes.
 `/admin/usuarios` permite crear usuarios con alias y rol, cambiar rol,
 activar/desactivar, cambiar clave y eliminar. En **Usuarios registrados** cada
 Bartender tiene un interruptor de **Ingreso de Stock**; el Administrador
-aparece como **"Siempre activo"**. Todos los usuarios nuevos nacen con la
-**clave inicial `1234`** (cambiable después) y con el ingreso de stock
-desactivado.
+aparece como **"Siempre activo"**. Si al crear un usuario no se indica clave,
+nace con la **clave inicial `1234`** y debe cambiarla en su primer ingreso; si
+se indica una clave fuerte, entra directamente. El ingreso de stock nace
+desactivado. Un Administrador puede resetear la clave de otro usuario a `1234`,
+lo que vuelve a activar el cambio obligatorio.
 
 ## Acceso desde celular o tablet (misma WiFi)
 
@@ -557,7 +589,7 @@ inventario-pos/
 │   │   └── routes/          # usuarios, mesas, inventario, pedidos, cuentas,
 │   │                        # caja, categorías, boliranas y configuración
 │   ├── data/                # Base SQLite generada (ignorada por git)
-│   ├── tests/               # 31 pruebas de integración
+│   ├── tests/               # 56 pruebas de integración
 │   ├── requirements.txt
 │   └── run.py               # Entrada del ejecutable
 ├── frontend/
@@ -688,7 +720,7 @@ cambio futuro:
 6. **Cargos trazables.** Todo cargo nuevo guarda `bolirana_partida_id`, número
    de máquina, equipo, fracción y bebidas. Los datos antiguos sin metadatos se
    muestran con el texto legacy, sin romper el cuadre.
-7. **Validación antes de publicar.** Ejecutar las 31 pruebas del backend,
+7. **Validación antes de publicar.** Ejecutar las 56 pruebas del backend,
    `npx tsc --noEmit` y el build de producción. No se publica con pruebas rojas
    ni se recalculan totales sobre datos reales sin respaldo previo.
 
@@ -701,7 +733,7 @@ cambio futuro:
    mensaje.
 3. **`start_dev.sh`:** unificar la ruta del entorno virtual (hoy crea/activa
    `venv` en la raíz pero espera `backend/venv`).
-4. **Pruebas automatizadas:** la suite cubre 31 pruebas de integración
+4. **Pruebas automatizadas:** la suite cubre 56 pruebas de integración
    (Bolirana, cuentas divididas y clientes individuales) en `backend/tests/`.
    Falta ampliar la cobertura de frontend y validar la migración de etiquetas
    históricas en una base antigua.
@@ -801,14 +833,17 @@ lista para publicarse en Cloudflare Pages y Render.
 | `TZ` | `America/Bogota` |
 | `APP_TIMEZONE` | `America/Bogota` |
 | `CORS_ORIGINS` | `https://inventario-pos-bfw.pages.dev` |
+| `SESION_HORAS` | `12` (opcional; duración de la sesión) |
 | `PORT` | Lo inyecta Render; el Dockerfile usa `${PORT:-8000}` |
 
 `CORS_ORIGINS` debe llevar el origen exacto del frontend, sin `/` final. Si se
 publica un dominio nuevo o un preview de Cloudflare Pages, se agrega separado
 por comas y se redeploya el backend.
 
-`ADMIN_PASSWORD` solo se usa al ejecutar la migración; no debe quedar como
-variable permanente del hosting.
+`ADMIN_PASSWORD` se usa al sembrar una base nueva: el script de migración o el
+primer arranque con la base vacía. Permite que `Admin` nazca con una clave
+fuerte; si se omite, nace con `1234` y deberá cambiarla en el primer ingreso.
+No debe quedar como variable permanente del hosting.
 
 ### 1. Base de datos Neon
 
@@ -825,9 +860,11 @@ variable permanente del hosting.
 
 4. Verificar que los conteos coincidan. El script conserva IDs y ajusta las
    secuencias.
-5. Cambiar también la clave de los demás usuarios antes de publicar. En este
-   despliegue `Admin` y `Yeison` usan claves fuertes; sus hashes están en Neon y
-   las claves no se guardan en el repositorio. La SQLite local no se modifica.
+5. Los demás usuarios que conserven `1234` deberán cambiarla en su primer
+   ingreso; también se les puede asignar una clave fuerte desde **Usuarios**.
+   En este despliegue `Admin` y `Yeison` usan claves fuertes; sus hashes están
+   en Neon y las claves no se guardan en el repositorio. La SQLite local no se
+   modifica.
 
 ### 2. Backend en Render
 
@@ -913,9 +950,9 @@ LNA y 7 Pages→Render sin permiso). Después de validar, la base se dejó limpi
   tardar 30–60 s. El health check de Render despierta el servicio. No se
   configura ping: la operación interna usa el `.exe`.
 - **CORS:** si el frontend cambia de dominio, actualizar `CORS_ORIGINS` y
-  redeployar. El backend local responde con `Access-Control-Allow-Origin: *` y
-  `Access-Control-Allow-Private-Network: true` para que funcione desde
-  `localhost` y desde la IP LAN.
+  redeployar. Sin `CORS_ORIGINS`, el backend solo acepta `localhost`, las IP
+  privadas de la LAN/APK y `capacitor://localhost`; el comodín `*` ya no se
+  usa. Se mantiene `Access-Control-Allow-Private-Network: true`.
 - **Red local:** Chrome 142+ puede mostrar el permiso **Local Network Access**
   cuando una página pública consulta `localhost`. Si se concede, Pages usa el
   backend local; si no, usa Render. Para la IP LAN el permiso no basta: el
@@ -929,6 +966,9 @@ LNA y 7 Pages→Render sin permiso). Después de validar, la base se dejó limpi
 - **Contraseñas:** se guardan con PBKDF2-HMAC-SHA256 (260 000 iteraciones, sal
   aleatoria). Los hashes SHA-256 antiguos se aceptan una vez y se reemplazan
   automáticamente al iniciar sesión.
+- **Clave inicial:** una cuenta con `1234` queda marcada como
+  `debe_cambiar_clave`; el backend bloquea el resto de la API hasta que la
+  reemplace por una clave distinta.
 - **Servicio antiguo:** el servicio Render `Inventario-pos` (rama `main`,
   Python, Oregón) se conserva sin cambios hasta confirmar que ya no se necesita.
 

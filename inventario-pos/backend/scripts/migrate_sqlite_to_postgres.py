@@ -120,6 +120,7 @@ def main() -> int:
     from sqlalchemy import DateTime, text
     from app import models  # noqa: F401  (registra las tablas en Base.metadata)
     from app.database import Base, engine
+    from app.schemas import CLAVE_INICIAL
 
     Base.metadata.create_all(bind=engine)
 
@@ -237,16 +238,37 @@ def main() -> int:
                     )
 
             if admin_password:
+                # H-09: una clave fuerte limpia la marca de cambio obligatorio;
+                # "1234" la activa. El destino puede ser una base anterior que
+                # todavía no tenga la columna.
+                columnas_usuarios = {
+                    fila[0]
+                    for fila in conexion.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_schema = current_schema() "
+                            "AND table_name = 'usuarios'"
+                        )
+                    )
+                }
+                marca = ""
+                parametros = {
+                    "hash": _hash_password(admin_password),
+                    "alias": args.admin_alias,
+                }
+                if "debe_cambiar_clave" in columnas_usuarios:
+                    marca = ", debe_cambiar_clave = :debe_cambiar"
+                    parametros["debe_cambiar"] = (
+                        1 if admin_password == CLAVE_INICIAL else 0
+                    )
                 resultado = conexion.execute(
                     text(
                         "UPDATE usuarios "
-                        "SET password_hash = :hash, activo = 1 "
-                        "WHERE alias = :alias"
+                        "SET password_hash = :hash, activo = 1"
+                        + marca
+                        + " WHERE alias = :alias"
                     ),
-                    {
-                        "hash": _hash_password(admin_password),
-                        "alias": args.admin_alias,
-                    },
+                    parametros,
                 )
                 print(
                     f"CLAVE ACTUALIZADA: {args.admin_alias} "

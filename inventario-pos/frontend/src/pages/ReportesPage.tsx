@@ -266,22 +266,18 @@ export default function ReportesPage() {
 
     const cargarInventario = async () => {
       try {
-        // Solo se carga el inventario que muestran los KPIs y la tabla.
-        // El detalle de pedidos para el CSV se consulta al exportar.
-        const inv: any = await api.getProductos({ limite: 500 });
+        // Catálogo completo y liviano: no se limita a 500 productos.
+        const inv: any = await api.getCatalogoProductos();
         if (!vigente) return;
 
-        setProductos(inv.items);
-        setTotalProductos(
-          typeof inv.total === "number" ? inv.total : inv.items.length
-        );
+        const lista: Producto[] = Array.isArray(inv) ? inv : [];
+        setProductos(lista);
+        setTotalProductos(lista.length);
         setStockTotal(
-          typeof inv.stock_total === "number"
-            ? inv.stock_total
-            : inv.items.reduce(
-                (suma: number, p: Producto) => suma + p.stock,
-                0
-              )
+          lista.reduce(
+            (suma: number, p: Producto) => suma + Number(p.stock || 0),
+            0
+          )
         );
         setError(null);
       } catch (err: any) {

@@ -251,12 +251,12 @@ function idMesa(valor: number): number {
   return numero;
 }
 
-/** Usuario activo guardado por el login. El backend valida sus permisos. */
-function usuarioActualId(): number | null {
+/** Token de la sesión activa guardada por el login. */
+export function tokenSesion(): string | null {
   try {
-    const usuario = JSON.parse(localStorage.getItem("user") || "{}");
-    const id = Number(usuario?.id);
-    return Number.isInteger(id) && id > 0 ? id : null;
+    const sesion = JSON.parse(localStorage.getItem("user") || "{}");
+    const token = String(sesion?.access_token || "");
+    return token || null;
   } catch {
     return null;
   }
@@ -277,13 +277,13 @@ async function ejecutarFetch<T>(
     // Garantiza que la base no termine en slash y que url empiece con uno.
     const cleanBase = info.base.replace(/\/$/, "");
     const cleanUrl = url.startsWith("/") ? url : `/${url}`;
-    const usuarioId = usuarioActualId();
+    const token = tokenSesion();
 
     response = await fetch(`${cleanBase}${cleanUrl}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
-        ...(usuarioId ? { "X-Usuario-Id": String(usuarioId) } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...((options.headers as Record<string, string>) || {}),
       },
       signal: controller.signal,
@@ -315,6 +315,14 @@ async function ejecutarFetch<T>(
       detail = detalleError(body.detail) || detail;
     } catch {
       /* respuesta sin JSON */
+    }
+    // Un 401 fuera del login significa que la sesión venció o fue invalidada.
+    // Se limpia la sesión local para no seguir enviando un token inútil.
+    if (response.status === 401 && url !== "/usuarios/login") {
+      localStorage.removeItem("user");
+      if (window.location.pathname !== "/") {
+        window.location.assign("/");
+      }
     }
     throw new Error(detail);
   }
@@ -457,6 +465,11 @@ export const api = {
     request("/usuarios/login", {
       method: "POST",
       body: JSON.stringify({ usuario, password }),
+    }),
+
+  logout: () =>
+    request("/usuarios/logout", {
+      method: "POST",
     }),
 
   getUsuarios: () => request("/usuarios/"),
@@ -681,6 +694,9 @@ export const api = {
     return request(`/inventario/?${params.toString()}`);
   },
 
+  /** Catálogo completo y ligero para filtros y reportes (sin costos). */
+  getCatalogoProductos: () => request("/inventario/catalogo"),
+
   createProducto: (datos: {
     nombre: string;
     descripcion?: string;
@@ -715,7 +731,8 @@ export const api = {
     descripcion?: string;
     precio: number;
     precio_compra: number;
-    stock: number;
+    /** Variación respecto al stock que se cargó al abrir el formulario. */
+    stock_delta?: number;
     categoria_id?: number | null;
   }) =>
     request(`/inventario/${productoId}`, {
@@ -860,7 +877,7 @@ export const api = {
   // ---------- Corte de caja ----------
   getTurnoActual: () => request("/caja/turno-actual"),
 
-  abrirTurno: (usuarioId = 1, fondoInicial = 0) =>
+  abrirTurno: (usuarioId: number, fondoInicial = 0) =>
     request("/caja/abrir-turno", {
       method: "POST",
       body: JSON.stringify({

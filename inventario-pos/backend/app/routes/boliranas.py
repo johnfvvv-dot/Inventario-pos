@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.auditoria_servicio import registrar_auditoria
 from app.boliranas_servicio import (
     exigir_barra_sin_bolirana,
     exigir_mesa_sin_bolirana,
@@ -63,6 +64,7 @@ from app.schemas import (
     PartidaBoliranaOut,
     PedidoBoliranaCreate,
 )
+from app.permisos import id_solicitante
 from app.tiempo import ahora_local
 from app.turnos import exigir_turno_abierto
 
@@ -806,9 +808,13 @@ def obtener_bolirana(bolirana_id: int, db: Session = Depends(get_db)):
 # ------------------------------------------------------------------
 
 @router.post("/", response_model=BoliranaOut, status_code=201)
-def crear_bolirana(datos: BoliranaCreate, db: Session = Depends(get_db)):
+def crear_bolirana(
+    datos: BoliranaCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Da de alta una bolirana."""
-    _exigir_admin(db, datos.usuario_id)
+    _exigir_admin(db, solicitante_id)
     nombre = datos.nombre.strip()
     if not nombre:
         raise HTTPException(status_code=400, detail="Escribe el nombre de la bolirana")
@@ -828,6 +834,15 @@ def crear_bolirana(datos: BoliranaCreate, db: Session = Depends(get_db)):
 
     bolirana = Bolirana(nombre=nombre, activa=1)
     db.add(bolirana)
+    db.flush()
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="crear_bolirana",
+        entidad="bolirana",
+        entidad_id=bolirana.id,
+        despues={"nombre": bolirana.nombre},
+    )
     db.commit()
     db.refresh(bolirana)
     return _bolirana_out(db, bolirana)
@@ -836,7 +851,7 @@ def crear_bolirana(datos: BoliranaCreate, db: Session = Depends(get_db)):
 @router.delete("/{bolirana_id}")
 def eliminar_bolirana(
     bolirana_id: int,
-    usuario_id: int,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Elimina una bolirana si no tiene una partida activa.
@@ -844,7 +859,7 @@ def eliminar_bolirana(
     Si ya tiene historial se marca inactiva para conservar los tickets y el
     historial de ventas. Las boliranas sin historial se borran físicamente.
     """
-    _exigir_admin(db, usuario_id)
+    _exigir_admin(db, solicitante_id)
     bolirana = _bolirana(db, bolirana_id)
     if partida_activa(db, bolirana.id):
         raise HTTPException(
@@ -863,9 +878,26 @@ def eliminar_bolirana(
     )
     if tiene_historial:
         bolirana.activa = 0
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="desactivar_bolirana",
+            entidad="bolirana",
+            entidad_id=bolirana.id,
+            antes={"nombre": bolirana.nombre, "activa": True},
+            despues={"activa": False},
+        )
         db.commit()
         return {"mensaje": f"Bolirana {bolirana.nombre} eliminada"}
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="eliminar_bolirana",
+        entidad="bolirana",
+        entidad_id=bolirana.id,
+        antes={"nombre": bolirana.nombre},
+    )
     db.delete(bolirana)
     db.commit()
     return {"mensaje": f"Bolirana {bolirana.nombre} eliminada"}
@@ -879,6 +911,7 @@ def eliminar_bolirana(
 def iniciar_partida(
     bolirana_id: int,
     datos: IniciarPartidaBoliranaIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Inicia una partida con dos o más participantes.
@@ -888,7 +921,7 @@ def iniciar_partida(
     representan a una sola persona y participan una única vez.
     """
     exigir_turno_abierto(db)
-    _usuario(db, datos.usuario_id)
+    _usuario(db, solicitante_id)
     bolirana = _bolirana(db, bolirana_id)
     if partida_activa(db, bolirana.id):
         raise HTTPException(
@@ -1055,7 +1088,7 @@ def iniciar_partida(
 
     partida = PartidaBolirana(
         bolirana_id=bolirana.id,
-        usuario_id=datos.usuario_id,
+        usuario_id=solicitante_id,
         estado="en_curso",
         modalidad=datos.modalidad,
         fecha_inicio=ahora_local(),
@@ -1093,6 +1126,18 @@ def iniciar_partida(
             )
         )
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="iniciar_partida_bolirana",
+        entidad="partida_bolirana",
+        entidad_id=partida.id,
+        despues={
+            "bolirana_id": bolirana.id,
+            "modalidad": partida.modalidad,
+            "participantes": len(datos.participantes),
+        },
+    )
     db.commit()
     return _bolirana_out(db, bolirana)
 
@@ -1101,11 +1146,12 @@ def iniciar_partida(
 def cargar_bebidas(
     bolirana_id: int,
     datos: PedidoBoliranaCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Carga bebidas a la ronda actual y descuenta stock una sola vez."""
     exigir_turno_abierto(db)
-    _usuario(db, datos.usuario_id)
+    _usuario(db, solicitante_id)
     bolirana = _bolirana(db, bolirana_id)
     partida = partida_activa(db, bolirana.id)
     if not partida:
@@ -1156,7 +1202,7 @@ def cargar_bebidas(
     ahora = ahora_local()
     pedido = Pedido(
         mesa_id=None,
-        usuario_id=datos.usuario_id,
+        usuario_id=solicitante_id,
         fecha=ahora,
         total=round(total, 2),
         estado="bolirana",
@@ -1184,6 +1230,18 @@ def cargar_bebidas(
     partida.total_bebidas = round(
         float(partida.total_bebidas or 0.0) + total, 2
     )
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cargar_bebidas_bolirana",
+        entidad="pedido",
+        entidad_id=pedido.id,
+        despues={
+            "bolirana_id": bolirana.id,
+            "partida_id": partida.id,
+            "total": round(total, 2),
+        },
+    )
     db.commit()
     return _bolirana_out(db, bolirana)
 
@@ -1192,11 +1250,12 @@ def cargar_bebidas(
 def finalizar_partida(
     bolirana_id: int,
     datos: LiquidarPartidaBoliranaIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Liquida la ronda y reparte el total entre perdedores o equipos."""
     exigir_turno_abierto(db)
-    _usuario(db, datos.usuario_id)
+    _usuario(db, solicitante_id)
     bolirana = _bolirana(db, bolirana_id)
     partida = (
         db.query(PartidaBolirana)
@@ -1330,7 +1389,7 @@ def finalizar_partida(
                     partida,
                     integrante,
                     monto,
-                    datos.usuario_id,
+                    solicitante_id,
                     ahora,
                     detalle,
                     bebidas,
@@ -1347,7 +1406,7 @@ def finalizar_partida(
                 partida,
                 participantes[participante_id],
                 monto,
-                datos.usuario_id,
+                solicitante_id,
                 ahora,
                 detalle,
                 bebidas,
@@ -1357,6 +1416,23 @@ def finalizar_partida(
 
     partida.estado = "finalizada"
     partida.fecha_fin = ahora
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="finalizar_partida_bolirana",
+        entidad="partida_bolirana",
+        entidad_id=partida.id,
+        despues={
+            "bolirana_id": bolirana.id,
+            "total": total,
+            "modalidad": modalidad,
+            "perdedores": (
+                len(datos.equipos_perdedores)
+                if modalidad == "equipos"
+                else len(datos.perdedores)
+            ),
+        },
+    )
     db.commit()
     return _bolirana_out(db, bolirana)
 
@@ -1365,11 +1441,12 @@ def finalizar_partida(
 def pagar_cargo(
     pedido_id: int,
     datos: PagarCargoBoliranaIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Cobra un cargo legacy pendiente de un jugador libre (simple o mixto)."""
     exigir_turno_abierto(db)
-    _usuario(db, datos.usuario_id)
+    _usuario(db, solicitante_id)
 
     pedido = (
         db.query(Pedido)
@@ -1400,7 +1477,7 @@ def pagar_cargo(
     pedido.pago_2_monto = montos[1] if len(montos) > 1 else None
     pedido.fecha_cierre = ahora
     pedido.fecha_ocupacion = pedido.fecha_ocupacion or ahora
-    pedido.usuario_cierre_id = datos.usuario_id
+    pedido.usuario_cierre_id = solicitante_id
 
     participante = (
         db.query(ParticipanteBolirana)
@@ -1410,6 +1487,17 @@ def pagar_cargo(
     if participante:
         participante.estado_pago = "pagado"
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="pagar_cargo_bolirana",
+        entidad="pedido",
+        entidad_id=pedido.id,
+        despues={
+            "total": round(float(pedido.total or 0.0), 2),
+            "forma_pago": pedido.forma_pago,
+        },
+    )
     db.commit()
     return {
         "mensaje": "Cargo de bolirana cobrado correctamente",

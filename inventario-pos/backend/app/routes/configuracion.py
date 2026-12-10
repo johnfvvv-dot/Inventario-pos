@@ -9,8 +9,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.auditoria_servicio import registrar_auditoria
 from app.database import get_db
-from app.models import ConfiguracionNegocio, Usuario
+from app.models import ConfiguracionNegocio
 from app.permisos import exigir_admin, id_solicitante
 from app.schemas import (
     ConfiguracionModulosIn,
@@ -74,6 +75,7 @@ def actualizar_configuracion(
         )
 
     config = _configuracion(db)
+    anterior = _salida(config).model_dump()
     if not config:
         config = ConfiguracionNegocio(id=1, nombre_negocio=nombre, logo=logo)
         db.add(config)
@@ -82,6 +84,18 @@ def actualizar_configuracion(
         config.logo = logo
         config.actualizado_en = ahora_local()
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="actualizar_configuracion",
+        entidad="configuracion",
+        entidad_id=1,
+        antes={
+            "nombre_negocio": anterior.get("nombre_negocio"),
+            "tiene_logo": bool(anterior.get("logo")),
+        },
+        despues={"nombre_negocio": nombre, "tiene_logo": bool(logo)},
+    )
     db.commit()
     db.refresh(config)
     return _salida(config)
@@ -89,23 +103,19 @@ def actualizar_configuracion(
 
 @router.put("/modulos", response_model=ConfiguracionNegocioOut)
 def actualizar_modulos(
-    datos: ConfiguracionModulosIn, db: Session = Depends(get_db)
+    datos: ConfiguracionModulosIn,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
     """Activa o desactiva módulos adicionales (solo Administrador).
 
-    El cambio es global: se guarda en la misma fila de configuración que
-    comparten las sesiones de Administrador y Bartender.
+    La identidad se toma de la sesión: el ``usuario_id`` del cuerpo queda
+    ignorado para autorizar. El cambio es global.
     """
-    usuario = db.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
-    if usuario.rol != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Solo el Administrador puede cambiar los módulos adicionales.",
-        )
+    exigir_admin(db, solicitante_id)
 
     config = _configuracion(db)
+    anterior = _salida(config).model_dump()
     if not config:
         config = ConfiguracionNegocio(
             id=1,
@@ -118,6 +128,15 @@ def actualizar_modulos(
         config.modulo_bolirana = 1 if datos.modulo_bolirana else 0
         config.actualizado_en = ahora_local()
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="actualizar_modulos",
+        entidad="configuracion",
+        entidad_id=1,
+        antes={"modulo_bolirana": bool(anterior.get("modulo_bolirana"))},
+        despues={"modulo_bolirana": bool(datos.modulo_bolirana)},
+    )
     db.commit()
     db.refresh(config)
     return _salida(config)

@@ -19,6 +19,7 @@ import IniciarPartidaBoliranaModal from "../components/IniciarPartidaBoliranaMod
 import LiquidarPartidaBoliranaModal from "../components/LiquidarPartidaBoliranaModal";
 import TurnoRequeridoAviso from "../components/TurnoRequeridoAviso";
 import Icon from "../components/Icon";
+import { usePollingVisible } from "../hooks/usePollingVisible";
 import type {
   Bolirana,
   ParticipanteBolirana,
@@ -111,9 +112,10 @@ export default function BoliranaPage() {
 
   useEffect(() => {
     cargar();
-    const intervalo = window.setInterval(cargar, 15000);
-    return () => window.clearInterval(intervalo);
   }, []);
+
+  /* Refresco en vivo solo mientras la pestaña está visible. */
+  usePollingVisible(cargar, 15000);
 
   const crearBolirana = async (evento: FormEvent) => {
     evento.preventDefault();

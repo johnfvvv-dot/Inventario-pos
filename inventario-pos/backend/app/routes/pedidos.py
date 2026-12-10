@@ -5,6 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
+from app.auditoria_servicio import registrar_auditoria
 from app.cuentas_servicio import (
     alias_existente_en_cuenta,
     bloquear_cuenta,
@@ -25,8 +26,8 @@ from app.models import (
     Pedido,
     PedidoItem,
     Producto,
-    Usuario,
 )
+from app.permisos import exigir_usuario_activo, id_solicitante
 from app.schemas import (
     FORMAS_PAGO,
     PedidoCreate,
@@ -132,7 +133,11 @@ def _misma_cuenta(division: Division, mesa: Mesa) -> bool:
 
 
 @router.post("/", response_model=PedidoOut, status_code=201)
-def crear_pedido(datos: PedidoCreate, db: Session = Depends(get_db)):
+def crear_pedido(
+    datos: PedidoCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
+):
     """Crear un pedido y asignarlo a la cuenta general o a un alias.
 
     Un pedido completo tiene un solo destino. Si se envía
@@ -151,9 +156,7 @@ def crear_pedido(datos: PedidoCreate, db: Session = Depends(get_db)):
             detail="La cuenta del cliente individual ya fue cobrada y cerrada.",
         )
 
-    usuario = db.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    usuario = exigir_usuario_activo(db, solicitante_id)
 
     if not datos.items:
         raise HTTPException(status_code=400, detail="El pedido no tiene productos")
@@ -345,6 +348,22 @@ def crear_pedido(datos: PedidoCreate, db: Session = Depends(get_db)):
             recalcular_division(db, division)
 
         mesa_destino.estado = "ocupada"
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="crear_pedido",
+            entidad="pedido",
+            entidad_id=nuevo_pedido.id,
+            despues={
+                "mesa_id": nuevo_pedido.mesa_id,
+                "total": nuevo_pedido.total,
+                "estado": nuevo_pedido.estado,
+                "participante_id": (
+                    participante.id if participante else None
+                ),
+                "items": len(items_creados),
+            },
+        )
         db.commit()
     except HTTPException:
         db.rollback()
@@ -359,7 +378,9 @@ def crear_pedido(datos: PedidoCreate, db: Session = Depends(get_db)):
 
 @router.post("/para-llevar", response_model=PedidoOut, status_code=201)
 def crear_pedido_para_llevar(
-    datos: PedidoParaLlevarCreate, db: Session = Depends(get_db)
+    datos: PedidoParaLlevarCreate,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
+    db: Session = Depends(get_db),
 ):
     """Cobra una venta de mostrador sin crear ni ocupar una mesa.
 
@@ -368,9 +389,7 @@ def crear_pedido_para_llevar(
     """
     exigir_turno_abierto(db)
 
-    usuario = db.query(Usuario).filter(Usuario.id == datos.usuario_id).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    usuario = exigir_usuario_activo(db, solicitante_id)
 
     if not datos.items:
         raise HTTPException(status_code=400, detail="El pedido no tiene productos")
@@ -478,6 +497,19 @@ def crear_pedido_para_llevar(
                 )
             )
 
+        registrar_auditoria(
+            db,
+            usuario_id=solicitante_id,
+            accion="crear_pedido_para_llevar",
+            entidad="pedido",
+            entidad_id=nuevo_pedido.id,
+            despues={
+                "total": nuevo_pedido.total,
+                "forma_pago": nuevo_pedido.forma_pago,
+                "alias_cliente": nuevo_pedido.alias_cliente,
+                "items": len(datos.items),
+            },
+        )
         db.commit()
     except HTTPException:
         db.rollback()
@@ -495,17 +527,17 @@ def ajustar_item_pedido(
     pedido_id: int,
     item_id: int,
     datos: PedidoItemAjuste,
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Ajusta la cantidad de una línea de un pedido abierto.
 
     cantidad=0 elimina la línea; devuelve el stock al inventario. Requiere el
     permiso ``editar_cantidades`` para bartenders; el Administrador siempre
-    puede.
+    puede. El usuario se toma de la sesión, no del cliente.
     """
     exigir_turno_abierto(db)
-    validar_permiso_cantidades(db, usuario_id)
+    validar_permiso_cantidades(db, solicitante_id)
 
     pedido = (
         db.query(Pedido)
@@ -547,6 +579,8 @@ def ajustar_item_pedido(
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
     diferencia = datos.cantidad - item.cantidad
+    cantidad_anterior = item.cantidad
+    total_anterior = pedido.total
     if diferencia > 0 and producto.stock < diferencia:
         raise HTTPException(
             status_code=400,
@@ -580,7 +614,7 @@ def ajustar_item_pedido(
         pedido.estado = "cerrado"
         pedido.forma_pago = "efectivo"
         pedido.fecha_cierre = ahora_local()
-        pedido.usuario_cierre_id = usuario_id
+        pedido.usuario_cierre_id = solicitante_id
         if not pedido.fecha_ocupacion:
             pedido.fecha_ocupacion = (
                 pedido.mesa.fecha_ocupacion if pedido.mesa else None
@@ -592,6 +626,19 @@ def ajustar_item_pedido(
     if pedido.mesa_id:
         liberar_mesa_si_corresponde(db, pedido.mesa_id)
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="ajustar_pedido_item",
+        entidad="pedido",
+        entidad_id=pedido.id,
+        antes={
+            "item_id": item_id,
+            "cantidad": cantidad_anterior,
+            "total": total_anterior,
+        },
+        despues={"item_id": item_id, "cantidad": datos.cantidad, "total": total},
+    )
     db.commit()
     pedido_cargado = _cargar_pedido(db, pedido.id)
     return _pedido_to_out(pedido_cargado)
@@ -652,7 +699,7 @@ def pedidos_por_barra(numero_barra: int, db: Session = Depends(get_db)):
 def cerrar_pedido(
     pedido_id: int,
     forma_pago: str = "efectivo",
-    usuario_id: Optional[int] = None,
+    solicitante_id: Optional[int] = Depends(id_solicitante),
     db: Session = Depends(get_db),
 ):
     """Cerrar un pedido (cobrar) y liberar la mesa si no quedan cuentas pendientes."""
@@ -686,10 +733,11 @@ def cerrar_pedido(
     if pedido.mesa:
         bloquear_cuenta(db, pedido.mesa)
 
+    total_anterior = pedido.total
     pedido.estado = "cerrado"
     pedido.forma_pago = forma_pago
     pedido.fecha_cierre = ahora_local()
-    pedido.usuario_cierre_id = usuario_id
+    pedido.usuario_cierre_id = solicitante_id
     if not pedido.fecha_ocupacion:
         pedido.fecha_ocupacion = (
             pedido.mesa.fecha_ocupacion if pedido.mesa else None
@@ -702,6 +750,15 @@ def cerrar_pedido(
     if pedido.mesa_id:
         liberar_mesa_si_corresponde(db, pedido.mesa_id)
 
+    registrar_auditoria(
+        db,
+        usuario_id=solicitante_id,
+        accion="cerrar_pedido",
+        entidad="pedido",
+        entidad_id=pedido.id,
+        antes={"estado": "abierto", "total": total_anterior},
+        despues={"estado": "cerrado", "forma_pago": forma_pago},
+    )
     db.commit()
     pedido_cargado = _cargar_pedido(db, pedido.id)
     return _pedido_to_out(pedido_cargado)

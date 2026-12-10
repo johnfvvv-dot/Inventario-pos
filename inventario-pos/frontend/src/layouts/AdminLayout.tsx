@@ -5,13 +5,19 @@ import { TurnoProvider } from "../context/TurnoContext";
 import MenuLink from "../components/MenuLink";
 import UserMenu from "../components/UserMenu";
 import { useConfiguracionNegocio } from "../hooks/useConfiguracionNegocio";
+import { api } from "../services/api";
 
 export default function AdminLayout() {
   const navigate = useNavigate();
   const usuario = JSON.parse(localStorage.getItem("user") || "{}");
   const negocio = useConfiguracionNegocio();
 
-  const cerrarSesion = () => {
+  const cerrarSesion = async () => {
+    try {
+      await api.logout();
+    } catch {
+      /* La sesión puede haber expirado; igual se limpia el navegador. */
+    }
     localStorage.removeItem("user");
     navigate("/");
   };

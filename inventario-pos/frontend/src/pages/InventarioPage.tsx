@@ -70,6 +70,7 @@ export default function InventarioPage() {
   const [mostrarForm, setMostrarForm] = useState(false);
   const [mostrarCategorias, setMostrarCategorias] = useState(false);
   const [editando, setEditando] = useState<Producto | null>(null);
+  const [stockOriginal, setStockOriginal] = useState(0);
   const [porEliminar, setPorEliminar] = useState<Producto | null>(null);
   const [categoriaPorEliminar, setCategoriaPorEliminar] =
     useState<Categoria | null>(null);
@@ -139,19 +140,27 @@ export default function InventarioPage() {
         setError("El precio debe ser mayor a cero");
         return;
       }
+      const stock = nuevoProducto.stock.trim()
+        ? parseNumero(nuevoProducto.stock)
+        : editando
+        ? stockOriginal
+        : 0;
       const datos: any = {
         nombre: nuevoProducto.nombre.trim(),
         descripcion: nuevoProducto.descripcion.trim() || undefined,
         precio,
         // El precio de compra se registra/actualiza tanto al crear como al editar.
         precio_compra: parsePrecio(nuevoProducto.precio_compra),
-        stock: parseNumero(nuevoProducto.stock || "0"),
         categoria_id: nuevoProducto.categoria_id || null,
       };
       if (editando) {
+        // Solo se envía la variación: una venta ocurrida mientras el
+        // formulario estaba abierto no se pierde al guardar.
+        datos.stock_delta = stock - stockOriginal;
         await api.updateProducto(editando.id, datos);
         setMensaje(`Producto "${datos.nombre}" actualizado`);
       } else {
+        datos.stock = stock;
         await api.createProducto(datos);
         setMensaje(`Producto "${datos.nombre}" agregado`);
       }
@@ -163,6 +172,7 @@ export default function InventarioPage() {
         stock: "",
         categoria_id: "",
       });
+      setStockOriginal(0);
       setMostrarForm(false);
       setEditando(null);
       await Promise.all([cargar(), cargarCategorias()]);
@@ -175,6 +185,7 @@ export default function InventarioPage() {
   const abrirEdicion = (p: Producto) => {
     setError(null);
     setEditando(p);
+    setStockOriginal(Number(p.stock) || 0);
     setNuevoProducto({
       nombre: p.nombre,
       descripcion: p.descripcion || "",
@@ -299,6 +310,7 @@ export default function InventarioPage() {
               onClick={() => {
                 setError(null);
                 setEditando(null);
+                setStockOriginal(0);
                 setNuevoProducto({
                   nombre: "",
                   descripcion: "",
@@ -588,7 +600,7 @@ export default function InventarioPage() {
                   />
                 </div>
                 <div className="form-group">
-                  <label>Stock</label>
+                  <label>Stock{editando ? " (ajuste)" : ""}</label>
                   <input
                     type="number"
                     min="0"
@@ -599,6 +611,11 @@ export default function InventarioPage() {
                       setNuevoProducto((p) => ({ ...p, stock: e.target.value }))
                     }
                   />
+                  {editando && (
+                    <small className="muted">
+                      Se aplica como ajuste sobre el stock actual.
+                    </small>
+                  )}
                 </div>
                 <div className="form-group">
                   <label>Categoría</label>
